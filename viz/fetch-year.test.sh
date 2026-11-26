@@ -21,7 +21,7 @@ cp "$VIZ/fetch-year.sh" "$VIZ/retry.sh" "$T/viz/"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$T/viz/check-raw-floor.sh"
 chmod +x "$T/viz/check-raw-floor.sh"
 cd "$T"
-for s in generation prices flows imbalance; do mkdir -p "data/raw/$s"; done
+for s in generation prices flows imbalance capacity; do mkdir -p "data/raw/$s"; done
 mkdir -p data/raw/eu/generation
 
 fails=0
@@ -30,11 +30,16 @@ fail() { fails=$((fails + 1)); echo "  FAIL  $1  $2"; }
 
 # mill-stub: skriver de filer som listas i STUB_SKRIVER, ignorerar allt annat.
 # Efterliknar writeParquet, som hoppar över filen utan att fetch felar.
+# STUB_FALLER=<slag> får `fetch --data <slag>` att exita 1 utan att skriva något.
 cat > mill <<'STUB'
 #!/usr/bin/env bash
 case "${2:-}" in
   fetch)
-    for f in $STUB_SKRIVER; do mkdir -p "$(dirname "$f")"; echo x > "$f"; done ;;
+    slag="$(printf '%s\n' "$@" | grep -A1 -x -- --data | tail -1)"
+    [ -n "${STUB_FALLER:-}" ] && [ "$slag" = "$STUB_FALLER" ] && exit 1
+    for f in $STUB_SKRIVER; do
+      case "$f" in data/raw/"$slag"/*) mkdir -p "$(dirname "$f")"; echo new > "$f" ;; esac
+    done ;;
   fetcheu) : ;;
 esac
 exit 0
@@ -42,15 +47,15 @@ STUB
 chmod +x mill
 
 ALLA=""
-for s in generation prices flows imbalance; do
+for s in generation prices flows imbalance capacity; do
   for z in SE_1 SE_2 SE_3 SE_4; do ALLA="$ALLA data/raw/$s/${z}_$Y.parquet"; done
 done
 
 # Utgångsläge: alla filer finns före körningen.
 lagg_upp() { rm -f data/raw/*/*.parquet; for f in $ALLA; do echo x > "$f"; done; }
 
-kor() { # STUB_SKRIVER-lista -> exitkod + stderr i $UT
-  UT="$(STUB_SKRIVER="$1" ENTSOE_API_KEY=dummy PATH="$T:$PATH" \
+kor() { # STUB_SKRIVER-lista [STUB_FALLER] -> exitkod + stderr i $UT
+  UT="$(STUB_SKRIVER="$1" STUB_FALLER="${2:-}" RETRY_PAUS=0 ENTSOE_API_KEY=dummy PATH="$T:$PATH" \
         bash viz/fetch-year.sh "$Y" 2>&1)"
   echo "$?" > exitkod
 }
@@ -83,7 +88,18 @@ else
   fail "årsskifte: tom glob stoppar inte hämtningen" "exit $(cat exitkod): $UT"
 fi
 
-# 4. Årsvalideraren ska avvisa skräp och släppa igenom tomt/giltigt.
+# 4. Valfri datamängd (capacity) faller -> steget går igenom och förra
+#    körningens filer återställs i stället för att lämna ett hål.
+lagg_upp
+kor "$ALLA" capacity
+if [ "$(cat exitkod)" = 0 ] && [ "$(cat "data/raw/capacity/SE_4_$Y.parquet")" = x ] &&
+   [ "$(cat "data/raw/prices/SE_4_$Y.parquet")" = new ] && echo "$UT" | grep -q "capacity-hämtningen"; then
+  pass "valfri capacity faller -> exit 0, gamla filer återställda"
+else
+  fail "valfri capacity faller -> exit 0, gamla filer återställda" "exit $(cat exitkod): $UT"
+fi
+
+# 5. Årsvalideraren ska avvisa skräp och släppa igenom tomt/giltigt.
 ok_ar() { bash "$VIZ/kontrollera-ar.sh" "$1" >/dev/null 2>&1; }
 if ok_ar "" && ok_ar 2026 && ! ok_ar "2026; echo pwned" && ! ok_ar "2026 2025" &&
    ! ok_ar "-rf" && ! ok_ar 1999; then

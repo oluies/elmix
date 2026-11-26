@@ -63,6 +63,10 @@ syntetisk rådata, ren DuckDB.
 3. Exakt syntax för mainargs-dispatch i Mill-scripts: kommandot är
    positionellt (`fetch`/`transform`), flaggorna kebab-case. Justera
    @main-signaturen om Mill klagar.
+4. A68 installerad effekt (`--data capacity`, data/raw/capacity): parsern är
+   bara testad mot syntetisk XML (P1Y-period, en rad per kraftslag). Ej
+   verifierad mot riktig hämtning. Valfri i fetch-year.sh som flödena -
+   ett fel fäller inte steget. Ingen mart läser den ännu.
 
 ## Konventioner
 

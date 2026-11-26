@@ -467,6 +467,31 @@ def fetchLoad(eic: String, from: OffsetDateTime, to: OffsetDateTime): Seq[Row] =
       .map(_.copy(key = "load"))
   }
 
+/**
+ * A68: installerad effekt per kraftslag (arsvarde, processType A33 = year ahead). Perioden har
+ * resolution P1Y som expandPeriod inte hanterar, sa en rad per (period, psr) med periodens start
+ * som ts. key = psr_type-namn, varde i MW.
+ */
+def parseCapacity(xml: Node): Seq[Row] =
+  (xml \ "TimeSeries").flatMap { ts =>
+    val psr = PsrNames.getOrElse((ts \ "MktPSRType" \ "psrType").text.trim, "Other")
+    (ts \ "Period").flatMap { p =>
+      val start = OffsetDateTime.parse((p \ "timeInterval" \ "start").text.trim)
+      (p \ "Point" \ "quantity").headOption.map(q => Row(start, psr, q.text.trim.toDouble))
+    }
+  }
+
+def fetchCapacity(eic: String, from: OffsetDateTime, to: OffsetDateTime): Seq[Row] =
+  apiGet(
+    Map(
+      "documentType" -> "A68",
+      "processType" -> "A33",
+      "in_Domain" -> eic,
+      "periodStart" -> fmtReq(from),
+      "periodEnd" -> fmtReq(to)
+    )
+  ).flatMap(parseCapacity)
+
 /** A11: fysiska floden for en riktning. key = gransnamn. */
 def fetchFlows(
     inEic: String,
@@ -681,7 +706,7 @@ def fetchMonthly(year: Int, f: (OffsetDateTime, OffsetDateTime) => Seq[Row]): Se
 
 def doFetch(start: Int, end: Int, data: String): Unit =
   val kinds = data match
-    case "all" => List("generation", "prices", "imbalance", "flows")
+    case "all" => List("generation", "prices", "imbalance", "flows", "capacity")
     case k => List(k)
   for
     year <- start to end
@@ -699,6 +724,11 @@ def doFetch(start: Int, end: Int, data: String): Unit =
           Thread.sleep(SleepMs)
         case "prices" if !skipIfExists(p) =>
           writeParquet(p, zone, "kontrakt", "eur_mwh", fetchPrices(eic, from, to))
+          Thread.sleep(SleepMs)
+        case "capacity" if !skipIfExists(p) =>
+          // A68 ar ett arsvarde per kraftslag - ett anrop per zon och ar. CI hamtar
+          // den som valfri datamangd (fetch-year.sh), ingen mart laser den annu.
+          writeParquet(p, zone, "psr_type", "mw", fetchCapacity(eic, from, to))
           Thread.sleep(SleepMs)
         case "imbalance" if !skipIfExists(p) =>
           writeParquet(p, zone, "category", "eur_mwh", fetchImbalance(eic, from, to))
@@ -1058,6 +1088,27 @@ def runTests(): Unit =
     "timeout far farre forsok an 429/5xx",
     ApiForsok(Felslag.Timeout) < ApiForsok(Felslag.Transient) &&
       ApiForsok(Felslag.Timeout) >= 1
+  )
+
+  // A68: P1Y-period -> en rad per kraftslag, ts = periodstart, okand psr -> Other.
+  val capXml = XML.loadString(
+    """<GL_MarketDocument>
+      |<TimeSeries><MktPSRType><psrType>B19</psrType></MktPSRType>
+      |<Period><timeInterval><start>2025-12-31T23:00Z</start><end>2026-12-31T23:00Z</end></timeInterval>
+      |<resolution>P1Y</resolution><Point><position>1</position><quantity>1953</quantity></Point></Period></TimeSeries>
+      |<TimeSeries><MktPSRType><psrType>B99</psrType></MktPSRType>
+      |<Period><timeInterval><start>2025-12-31T23:00Z</start><end>2026-12-31T23:00Z</end></timeInterval>
+      |<resolution>P1Y</resolution><Point><position>1</position><quantity>12</quantity></Point></Period></TimeSeries>
+      |</GL_MarketDocument>""".stripMargin
+  )
+  val cap = parseCapacity(capXml)
+  check(
+    "A68 parsas till en rad per kraftslag",
+    cap == Seq(
+      Row(OffsetDateTime.parse("2025-12-31T23:00Z"), "Wind Onshore", 1953.0),
+      Row(OffsetDateTime.parse("2025-12-31T23:00Z"), "Other", 12.0)
+    ),
+    s"fick $cap"
   )
 
   if fails == 0 then println("\nAlla självtester gröna.")
