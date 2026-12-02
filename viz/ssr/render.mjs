@@ -252,6 +252,7 @@ const html = `<!doctype html>
   <a href="consumption-eu.html">DE vs FR</a>
   <a href="energi.html">Volym &amp; kostnad</a>
   <a href="euprices.html">Elpris EU+Norge</a>
+  <a href="granser.html">Gränshandel &amp; vind</a>
   <a href="lagring.html">Lagring &amp; varaktighet</a>
   <a href="modell/index.html">Modell</a>
 </nav>
@@ -309,8 +310,8 @@ ${parts.join('\n')}
     <a href="https://www.mckinsey.com/industries/energy-and-materials/our-insights/blog/how-us-battery-operators-can-navigate-a-transitioning-energy-market">mckinsey.com</a></li>
     <li>Montel News (2024). <em>Spain’s battery market may face cannibalisation
     risk.</em>
-    <a href="https://montelnews.com/news/5ae4b928-cd1d-4358-af5a-77f90d1ac6e3/spains-battery-market-may-face-cannibalisation-risk-expert">montelnews.com</a>
-    (kräver inloggning)</li>
+    Originalet hos Montel är borttaget; återgivet av
+    <a href="https://oenergetice.cz/en/energy-storage/in-spain-battery-storage-could-face-cannibalisation-in-10-years">oEnergetice.cz</a>.</li>
   </ul>
 </section>
 <footer>© 2026 Örjan Lundberg ·

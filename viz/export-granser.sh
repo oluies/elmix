@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Exporterar gränsöverskridande handel (cross-border trade) och vindstatistik
+# per elområde till viz/data/granser-data.js för granser.html.
+#
+#   trade: inkommande/utgående energi (TWh) per zon, granne och år ur de
+#          FYSISKA flödena (A11, raw_flows). Import positiv, export negativ,
+#          precis som i raw_flows. Timmedel först, så kvarts- och timdata
+#          väger lika (samma grepp som export-consumption.sh).
+#   wind:  timvis vindproduktion per zon och år: lägsta timme, timmar under
+#          1/2/5 % av installerad effekt, antal perioder under 5 %, längsta.
+#
+# Installerad effekt: ENTSO-E A68 (data/raw/capacity, Wind Onshore+Offshore)
+# när den finns för zonen och året. Annars årets 99,9-percentil av timeffekten
+# avrundad uppåt till närmaste 100 MW - sidan visar vilken källa som gäller
+# (cap_src).
+# A68 läses direkt ur rådatan: transform.sql rörs inte för en enda sida.
+#
+# Kör från projektroten efter transform: ./viz/export-granser.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# read_parquet på en tom glob fäller hela skriptet, så kapacitetstabellen
+# byggs tom när A68 inte hämtats än (lokalt, eller innan första CI-körningen).
+if ls data/raw/capacity/*.parquet >/dev/null 2>&1; then
+  CAP_SQL="SELECT zone, year(ts) AS y, sum(mw) AS cap_mw
+           FROM read_parquet('data/raw/capacity/*.parquet')
+           WHERE psr_type IN ('Wind Onshore', 'Wind Offshore')
+           GROUP BY ALL HAVING sum(mw) > 0"
+else
+  CAP_SQL="SELECT NULL::VARCHAR AS zone, NULL::INTEGER AS y, NULL::DOUBLE AS cap_mw WHERE false"
+fi
+
+mkdir -p viz/data
+duckdb -readonly elmix.duckdb <<SQL
+-- År- och dygnsgränser i svensk tid, oavsett skalets TZ (CI kör UTC).
+LOAD icu;
+SET TimeZone = 'Europe/Stockholm';
+
+CREATE TEMP TABLE cap AS $CAP_SQL;
+
+COPY (
+  -- Grannen är den del av gränssträngen som inte är zonen själv
+  -- ("NO_1>SE_3" i SE_3 -> NO_1). Timmedel per gräns, sedan in/ut-summor.
+  WITH h AS (
+    SELECT zone, border, date_trunc('hour', ts) AS ts_h, avg(mw) AS mw
+    FROM raw_flows WHERE year(ts) >= 2024 GROUP BY ALL
+  ),
+  nb AS (
+    SELECT zone, year(ts_h) AS y, ts_h, mw,
+      CASE WHEN split_part(border, '>', 1) = zone THEN split_part(border, '>', 2)
+           ELSE split_part(border, '>', 1) END AS granne
+    FROM h
+  )
+  SELECT zone AS z, y, granne AS nb,
+         round(sum(greatest(mw, 0)) / 1e6, 3)  AS in_twh,
+         round(sum(greatest(-mw, 0)) / 1e6, 3) AS ut_twh
+  FROM nb GROUP BY ALL ORDER BY z, y, nb
+) TO 'viz/data/granser-trade.json' (FORMAT json, ARRAY true);
+
+COPY (
+  -- fct_gen.mwh är periodviktad, så summan per timme = timmens medeleffekt
+  -- i MW oavsett om källan är kvart eller timme.
+  WITH h AS (
+    SELECT zone, date_trunc('hour', ts) AS ts_h, sum(mwh) AS mw
+    FROM fct_gen WHERE kraftslag = 'Vind' AND year(ts) >= 2024 GROUP BY ALL
+  ),
+  hy AS (SELECT *, year(ts_h) AS y FROM h),
+  capy AS (
+    SELECT z.zone, z.y,
+      COALESCE(c.cap_mw, ceil(z.p999 / 100) * 100) AS cap_mw,
+      CASE WHEN c.cap_mw IS NULL THEN 'p999' ELSE 'A68' END AS cap_src
+    -- 99,9-percentilen i stället för max: enstaka felrapporterade spikar i
+    -- A75 (t.ex. en SE2-timme på 7 700 MW 2026) blåser annars upp effekten.
+    FROM (SELECT zone, y, quantile_cont(mw, 0.999) AS p999 FROM hy GROUP BY ALL) z
+    LEFT JOIN cap c ON c.zone = z.zone AND c.y = z.y
+  ),
+  f AS (
+    SELECT hy.*, capy.cap_mw, capy.cap_src, hy.mw < 0.05 * capy.cap_mw AS low,
+      lag(hy.ts_h) OVER w AS pts,
+      lag(hy.mw < 0.05 * capy.cap_mw) OVER w AS plow
+    FROM hy JOIN capy USING (zone, y)
+    WINDOW w AS (PARTITION BY hy.zone, hy.y ORDER BY hy.ts_h)
+  ),
+  -- Ö-numrering: en ny period börjar när timmen är låg och föregående inte
+  -- var det, eller när det saknas timmar emellan.
+  g AS (
+    SELECT *, sum(CASE WHEN low AND (plow IS DISTINCT FROM true
+                         OR ts_h - pts > INTERVAL 1 HOUR) THEN 1 ELSE 0 END)
+              OVER (PARTITION BY zone, y ORDER BY ts_h) AS isl
+    FROM f
+  ),
+  ep AS (
+    SELECT zone, y, isl, count(*) AS len, min(ts_h) AS start
+    FROM g WHERE low GROUP BY ALL
+  ),
+  eps AS (
+    SELECT zone, y, count(*) AS ep5, count(*) FILTER (WHERE len >= 24) AS ep24,
+           max(len) AS longest_h, first(start ORDER BY len DESC, start) AS longest_start
+    FROM ep GROUP BY ALL
+  ),
+  st AS (
+    SELECT zone, y, any_value(cap_mw) AS cap_mw, any_value(cap_src) AS cap_src,
+      count(*) AS timmar, avg(mw) AS mean_mw,
+      min(mw) AS min_mw, arg_min(ts_h, mw) AS min_ts,
+      count(*) FILTER (WHERE mw <= 0.5)                AS h0,
+      count(*) FILTER (WHERE mw < 0.01 * cap_mw)       AS h1,
+      count(*) FILTER (WHERE mw < 0.02 * cap_mw)       AS h2,
+      count(*) FILTER (WHERE mw < 0.05 * cap_mw)       AS h5,
+      max(CAST(ts_h AS DATE))                          AS sista
+    FROM g GROUP BY ALL
+  )
+  SELECT st.zone AS z, st.y, CAST(st.cap_mw AS INTEGER) AS cap_mw, st.cap_src,
+         st.timmar, round(st.mean_mw) AS mean_mw, round(st.min_mw) AS min_mw,
+         strftime(st.min_ts, '%Y-%m-%d %H:00') AS min_ts,
+         st.h0, st.h1, st.h2, st.h5,
+         COALESCE(eps.ep5, 0) AS ep5, COALESCE(eps.ep24, 0) AS ep24,
+         COALESCE(eps.longest_h, 0) AS longest_h,
+         strftime(eps.longest_start, '%Y-%m-%d %H:00') AS longest_start,
+         strftime(st.sista, '%Y-%m-%d') AS sista
+  FROM st LEFT JOIN eps USING (zone, y)
+  ORDER BY z, y
+) TO 'viz/data/granser-wind.json' (FORMAT json, ARRAY true);
+SQL
+
+{
+  printf 'window.elmixGranser = { updated: "%s", trade: ' "$(date -u +%Y-%m-%d)"
+  cat viz/data/granser-trade.json
+  printf ', wind: '
+  cat viz/data/granser-wind.json
+  printf ' };\n'
+} > viz/data/granser-data.js
+
+echo "skrev viz/data/granser-data.js ($(wc -c < viz/data/granser-data.js) byte)"
