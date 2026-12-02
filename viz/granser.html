@@ -18,6 +18,7 @@
     .controls button { font: inherit; font-size: 13px; padding: 2px 10px; margin-right: 4px;
                        border: 1px solid #c9d2e0; background: #fff; color: #36c; border-radius: 6px; cursor: pointer; }
     .controls button.active { background: #36c; color: #fff; border-color: #36c; }
+    .controls button:disabled { color: #aab3c2; border-color: #e3e8ef; cursor: default; }
     .chart { width: 100%; height: 360px; margin-top: 12px;
              background: #fafbfd; border: 1px solid #e3e8ef; border-radius: 10px; }
     .tablewrap { overflow-x: auto; margin-top: 12px; }
@@ -102,6 +103,15 @@
     <p class="lead" id="wind-lead"></p>
     <div class="tablewrap" id="wind-table"></div>
     <p class="foot" id="wind-foot"></p>
+
+    <h2 id="cf-title"></h2>
+    <p class="lead" id="cf-lead"></p>
+    <div class="controls">
+      <fieldset id="cf-zone"><legend id="cf-zone-legend"></legend></fieldset>
+      <fieldset id="cf-slag"><legend id="cf-slag-legend"></legend></fieldset>
+    </div>
+    <div id="cf-chart" class="chart" role="img" style="height: 420px"></div>
+    <p class="foot" id="cf-foot"></p>
   </main>
 
   <footer>© 2026 Örjan Lundberg ·
@@ -110,7 +120,7 @@
     Källkod: <a href="https://github.com/oluies/elmix">github.com/oluies/elmix</a> ·
     Data ENTSO-E, Ember, Eurostat · DuckDB &amp; ECharts</footer>
 
-  <script src="granser.js?v=20261202a"></script>
+  <script src="granser.js?v=20261203a"></script>
   <script data-goatcounter="https://oluies.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 </body>
 </html>
