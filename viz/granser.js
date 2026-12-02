@@ -157,7 +157,8 @@
       'Hourly wind output against installed capacity. A period is consecutive hours below 5 % of installed capacity.')
     const pct = (h, r) => `${nf(h, 0)} h (${nf(h / r.timmar * 100, 0)} %)`
     const rows = [
-      [t('Installerad effekt', 'Installed capacity'), r => `${nf(r.cap_mw, 0)} MW${r.cap_src === 'A68' ? '' : '*'}`],
+      [t('Installerad effekt', 'Installed capacity'), r => `${nf(r.cap_mw, 0)} MW` +
+        (r.cap_src === 'p999' ? '*' : r.cap_src === 'p999>A68' ? `** (A68: ${nf(r.a68_mw, 0)})` : '')],
       [t('Medelutfall', 'Mean output'), r => `${nf(r.mean_mw, 0)} MW (${nf(r.mean_mw / r.cap_mw * 100, 0)} %)`],
       [t('Lägsta timme', 'Lowest hour'), r => `${nf(r.min_mw, 0)} MW (${r.min_ts.slice(0, 10)})`],
       [t('Timmar helt utan produktion', 'Hours with zero output'), r => nf(r.h0, 0)],
@@ -169,10 +170,13 @@
       [t('Längsta perioden', 'Longest period'), r => r.longest_h ? `${nf(r.longest_h, 0)} h (${t('från', 'from')} ${r.longest_start.slice(0, 10)})` : '–']
     ]
     $('wind-table').innerHTML = table(['', ...zs.map(zname)], rows.map(([lbl, f]) => [lbl, ...zs.map(z => f(W(z)))]))
-    const anyMax = wy.some(r => r.cap_src !== 'A68')
     $('wind-foot').textContent = t(
-      'Installerad effekt från ENTSO-E (A68, land- och havsbaserad vind).' + (anyMax ? ' * Saknas A68 för zonen och året uppskattas effekten som årets 99,9-percentil av timproduktionen, avrundad uppåt till 100 MW. Det underskattar effekten något och överskattar därmed utfallet i procent.' : '') + ' Tider i svensk tid.',
-      'Installed capacity from ENTSO-E (A68, onshore and offshore wind).' + (anyMax ? ' * Where A68 is missing for the zone and year, capacity is estimated as the 99.9th percentile of hourly output, rounded up to 100 MW; this slightly understates capacity and so overstates output in percent.' : '') + ' Times are Swedish local time.')
+      'Installerad effekt från ENTSO-E (A68, land- och havsbaserad vind), eller årets 99,9-percentil av timproduktionen avrundad uppåt till 100 MW om den är högre.' +
+        (wy.some(r => r.cap_src === 'p999') ? ' * A68 saknas för året; effekten är uppskattad ur produktionen, vilket underskattar den något och överskattar utfallet i procent.' : '') +
+        (wy.some(r => r.cap_src === 'p999>A68') ? ' ** A68 är lägre än vad zonen faktiskt producerat och ligger sannolikt efter utbyggnaden; uppskattningen används i stället.' : '') + ' Tider i svensk tid.',
+      'Installed capacity from ENTSO-E (A68, onshore and offshore wind), or the 99.9th percentile of hourly output rounded up to 100 MW if that is higher.' +
+        (wy.some(r => r.cap_src === 'p999') ? ' * A68 is missing for the year; capacity is estimated from output, which slightly understates it and so overstates output in percent.' : '') +
+        (wy.some(r => r.cap_src === 'p999>A68') ? ' ** A68 is lower than what the zone actually produced and probably lags the build-out; the estimate is used instead.' : '') + ' Times are Swedish local time.')
   }
 
   // ---------------------------------------------------------- språk
