@@ -10,9 +10,9 @@
 #          1/2/5 % av installerad effekt, antal perioder under 5 %, längsta.
 #
 # Installerad effekt: ENTSO-E A68 (data/raw/capacity, Wind Onshore+Offshore)
-# när den finns för zonen och året. Annars årets 99,9-percentil av timeffekten
-# avrundad uppåt till närmaste 100 MW - sidan visar vilken källa som gäller
-# (cap_src).
+# eller årets 99,9-percentil av timeffekten avrundad uppåt till närmaste 100 MW,
+# det som är högst. cap_src: 'A68', 'p999' (A68 saknas) eller 'p999>A68' (A68
+# finns men är lägre än det uppmätta; a68_mw visar då A68-värdet).
 # A68 läses direkt ur rådatan: transform.sql rörs inte för en enda sida.
 #
 # Kör från projektroten efter transform: ./viz/export-granser.sh
@@ -67,15 +67,21 @@ COPY (
   hy AS (SELECT *, year(ts_h) AS y FROM h),
   capy AS (
     SELECT z.zone, z.y,
-      COALESCE(c.cap_mw, ceil(z.p999 / 100) * 100) AS cap_mw,
-      CASE WHEN c.cap_mw IS NULL THEN 'p999' ELSE 'A68' END AS cap_src
+      -- Det högsta av A68 och uppskattningen: A68 kan ligga efter utbyggnaden
+      -- (SE1 2026: 2 278 MW i A68 mot ~2 700 MW uppmätt), och en effekt under
+      -- det uppmätta ger utfall över 100 %.
+      greatest(COALESCE(c.cap_mw, 0), ceil(z.p999 / 100) * 100) AS cap_mw,
+      CASE WHEN c.cap_mw IS NULL THEN 'p999'
+           WHEN c.cap_mw >= ceil(z.p999 / 100) * 100 THEN 'A68'
+           ELSE 'p999>A68' END AS cap_src,
+      CAST(c.cap_mw AS INTEGER) AS a68_mw
     -- 99,9-percentilen i stället för max: enstaka felrapporterade spikar i
     -- A75 (t.ex. en SE2-timme på 7 700 MW 2026) blåser annars upp effekten.
     FROM (SELECT zone, y, quantile_cont(mw, 0.999) AS p999 FROM hy GROUP BY ALL) z
     LEFT JOIN cap c ON c.zone = z.zone AND c.y = z.y
   ),
   f AS (
-    SELECT hy.*, capy.cap_mw, capy.cap_src, hy.mw < 0.05 * capy.cap_mw AS low,
+    SELECT hy.*, capy.cap_mw, capy.cap_src, capy.a68_mw, hy.mw < 0.05 * capy.cap_mw AS low,
       lag(hy.ts_h) OVER w AS pts,
       lag(hy.mw < 0.05 * capy.cap_mw) OVER w AS plow
     FROM hy JOIN capy USING (zone, y)
@@ -100,6 +106,7 @@ COPY (
   ),
   st AS (
     SELECT zone, y, any_value(cap_mw) AS cap_mw, any_value(cap_src) AS cap_src,
+      any_value(a68_mw) AS a68_mw,
       count(*) AS timmar, avg(mw) AS mean_mw,
       min(mw) AS min_mw, arg_min(ts_h, mw) AS min_ts,
       count(*) FILTER (WHERE mw <= 0.5)                AS h0,
@@ -109,7 +116,7 @@ COPY (
       max(CAST(ts_h AS DATE))                          AS sista
     FROM g GROUP BY ALL
   )
-  SELECT st.zone AS z, st.y, CAST(st.cap_mw AS INTEGER) AS cap_mw, st.cap_src,
+  SELECT st.zone AS z, st.y, CAST(st.cap_mw AS INTEGER) AS cap_mw, st.cap_src, st.a68_mw,
          st.timmar, round(st.mean_mw) AS mean_mw, round(st.min_mw) AS min_mw,
          strftime(st.min_ts, '%Y-%m-%d %H:00') AS min_ts,
          st.h0, st.h1, st.h2, st.h5,
