@@ -52,7 +52,8 @@
 
   // ---------------------------------------------------------- rendering
   let chart = null
-  function render () {
+  // arsbyte: årsväljaren påverkar inte dygnsdiagrammet, så det ritas inte om.
+  function render (arsbyte = false) {
     $('title').textContent = t('Gränsöverskridande handel & vindkraft', 'Cross-border trade & wind power')
     $('lead').textContent = t(
       'Inom EU:s inre elmarknad heter det inte export och import utan gränsöverskridande handel (cross-border trade) mellan elområden. Nettoposition = utgående minus inkommande flöden under året; positivt värde betyder nettoutflöde.',
@@ -82,7 +83,7 @@
       const b = document.createElement('button')
       b.textContent = y; b.classList.toggle('active', y === year)
       b.setAttribute('aria-pressed', String(y === year))
-      b.onclick = () => { year = y; render() }
+      b.onclick = () => { year = y; render(true) }
       yp.appendChild(b)
     })
     const wy = G.wind.filter(r => r.y === year)
@@ -177,7 +178,7 @@
       'Installed capacity from ENTSO-E (A68, onshore and offshore wind), or the 99.9th percentile of hourly output rounded up to 100 MW if that is higher.' +
         (wy.some(r => r.cap_src === 'p999') ? ' * A68 is missing for the year; capacity is estimated from output, which slightly understates it and so overstates output in percent.' : '') +
         (wy.some(r => r.cap_src === 'p999>A68') ? ' ** A68 is lower than what the zone actually produced and probably lags the build-out; the estimate is used instead.' : '') + ' Times are Swedish local time.')
-    renderCf()
+    if (!arsbyte) renderCf()
   }
 
   // ---------------------------------------------------------- dygn & månad
@@ -233,8 +234,14 @@
 
     if (window.echarts && dag.length) {
       cfChart = cfChart || echarts.init($('cf-chart'))
-      const fmtDag = ms => new Date(ms).toLocaleDateString(lang === 'en' ? 'en-GB' : 'sv-SE')
+      // Dygnen är UTC-midnatt för svenskt kalenderdygn: visa dem i UTC, annars
+      // flyttas varje datum ett dygn bakåt för besökare väster om UTC.
+      const fmtDag = ms => new Date(ms).toLocaleDateString(lang === 'en' ? 'en-GB' : 'sv-SE', { timeZone: 'UTC' })
+      // Behåll zoomen när diagrammet ritas om (byte av zon, kraftslag, språk).
+      const dz = cfChart.getOption()?.dataZoom?.[0]
+      const zoom = dz ? { start: dz.start, end: dz.end } : {}
       cfChart.setOption({
+        useUTC: true,
         animation: false,
         grid: { left: 52, right: 24, top: 40, bottom: 76 },
         legend: { top: 6, data: [t('Dygnsmedel', 'Daily mean'), t('Månadsmedel', 'Monthly mean')] },
@@ -245,7 +252,7 @@
         },
         xAxis: { type: 'time' },
         yAxis: { type: 'value', min: 0, max: Math.ceil(ymax / 10) * 10, axisLabel: { formatter: '{value} %' } },
-        dataZoom: [{ type: 'slider', bottom: 18, height: 22 }, { type: 'inside' }],
+        dataZoom: [{ type: 'slider', bottom: 18, height: 22, ...zoom }, { type: 'inside', ...zoom }],
         series: [
           { name: t('Dygnsmedel', 'Daily mean'), type: 'line', data: dag, showSymbol: false,
             lineStyle: { width: 1, color: farg, opacity: 0.45 }, itemStyle: { color: farg },

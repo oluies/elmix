@@ -9,7 +9,8 @@
 #   wind:  timvis vindproduktion per zon och år: lägsta timme, timmar under
 #          1/2/5 % av installerad effekt, antal perioder under 5 %, längsta.
 #   daily: utfall per dygn i % av installerad effekt, vind och kärnkraft,
-#          per zon och år (startdatum + lista). cap: effekten bakom.
+#          per zon och år (doff = dygn sedan 1 jan, bara hela dygn). cap:
+#          effekten bakom.
 #
 # Installerad effekt: ENTSO-E A68 (data/raw/capacity, Wind Onshore+Offshore)
 # eller årets 99,9-percentil av timeffekten avrundad uppåt till närmaste 100 MW,
@@ -149,11 +150,13 @@ COPY (
            avg(hy.mw) / any_value(capy.cap_mw) * 100 AS cf
     FROM hy JOIN capy USING (zone, slag, y)
     GROUP BY ALL
+    -- Bara (nästan) hela dygn: innevarande dygn vid uppdateringen har annars
+    -- bara några timmar. 23 släpper igenom dygnet då sommartiden börjar.
+    HAVING count(*) >= 23
   )
   SELECT zone AS z, slag AS k, y,
-         strftime(min(dag), '%Y-%m-%d') AS start,
-         -- Dygn sedan start per värde: saknade dygn blir luckor i stället
-         -- för att resten av serien förskjuts.
+         -- doff = dygn sedan 1 januari år y. Saknade dygn blir luckor i
+         -- stället för att resten av serien förskjuts.
          list(date_diff('day', CAST(make_date(y, 1, 1) AS DATE), dag) ORDER BY dag) AS doff,
          list(round(cf, 1) ORDER BY dag) AS cf
   FROM d GROUP BY ALL ORDER BY z, k, y
