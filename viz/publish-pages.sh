@@ -12,6 +12,9 @@ cd "$(dirname "$0")/.."
 # exporten ovan och utan fallback.
 ./viz/export-annual.sh
 ./viz/export-diurnal.sh
+# Gränsöverskridande handel + vindstatistik per zon (granser.html). Läser
+# elmix.duckdb och, om den finns, A68-kapaciteten i data/raw/capacity.
+./viz/export-granser.sh
 # DE/FR-förbrukningsmix (fetcheu-data) – bygg bara om rådatan finns.
 if ls data/raw/eu/generation/*.parquet >/dev/null 2>&1; then ./viz/export-consumption-eu.sh; fi
 # Kina vs världen (statisk OWID-årsdata) – icke-fatal om OWID inte svarar.
@@ -71,6 +74,9 @@ cp viz/investering.html viz/investering.js docs/
 cp viz/uk.html docs/
 # Lagring & varaktighet – statisk referensdata i lagring.js, ingen hämtning.
 cp viz/lagring.html viz/lagring.js docs/
+# Gränshandel & vind – läser granser-data.js, alltid byggd.
+cp viz/granser.html viz/granser.js docs/
+cp viz/data/granser-data.js docs/data/
 # Modellsektionen – fristående sidor, ingen data och inga byggberoenden.
 mkdir -p docs/modell
 cp viz/modell/*.html docs/modell/

@@ -252,6 +252,7 @@ const html = `<!doctype html>
   <a href="consumption-eu.html">DE vs FR</a>
   <a href="energi.html">Volym &amp; kostnad</a>
   <a href="euprices.html">Elpris EU+Norge</a>
+  <a href="granser.html">Gränshandel &amp; vind</a>
   <a href="lagring.html">Lagring &amp; varaktighet</a>
   <a href="modell/index.html">Modell</a>
 </nav>
