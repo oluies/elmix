@@ -8,6 +8,9 @@
 #          väger lika (samma grepp som export-consumption.sh).
 #   wind:  timvis vindproduktion per zon och år: lägsta timme, timmar under
 #          1/2/5 % av installerad effekt, antal perioder under 5 %, längsta.
+#   daily: utfall per dygn i % av installerad effekt, vind och kärnkraft,
+#          per zon och år (doff = dygn sedan 1 jan, bara hela dygn). cap:
+#          effekten bakom.
 #
 # Installerad effekt: ENTSO-E A68 (data/raw/capacity, Wind Onshore+Offshore)
 # eller årets 99,9-percentil av timeffekten avrundad uppåt till närmaste 100 MW,
@@ -22,12 +25,15 @@ cd "$(dirname "$0")/.."
 # read_parquet på en tom glob fäller hela skriptet, så kapacitetstabellen
 # byggs tom när A68 inte hämtats än (lokalt, eller innan första CI-körningen).
 if ls data/raw/capacity/*.parquet >/dev/null 2>&1; then
-  CAP_SQL="SELECT zone, year(ts) AS y, sum(mw) AS cap_mw
+  CAP_SQL="SELECT zone, year(ts) AS y,
+             CASE WHEN psr_type = 'Nuclear' THEN 'k' ELSE 'v' END AS slag,
+             sum(mw) AS cap_mw
            FROM read_parquet('data/raw/capacity/*.parquet')
-           WHERE psr_type IN ('Wind Onshore', 'Wind Offshore')
+           WHERE psr_type IN ('Wind Onshore', 'Wind Offshore', 'Nuclear')
            GROUP BY ALL HAVING sum(mw) > 0"
 else
-  CAP_SQL="SELECT NULL::VARCHAR AS zone, NULL::INTEGER AS y, NULL::DOUBLE AS cap_mw WHERE false"
+  CAP_SQL="SELECT NULL::VARCHAR AS zone, NULL::INTEGER AS y, NULL::VARCHAR AS slag,
+             NULL::DOUBLE AS cap_mw WHERE false"
 fi
 
 mkdir -p viz/data
@@ -37,6 +43,34 @@ LOAD icu;
 SET TimeZone = 'Europe/Stockholm';
 
 CREATE TEMP TABLE cap AS $CAP_SQL;
+
+-- Timvis medeleffekt per zon och kraftslag (v = vind, k = kärnkraft).
+-- fct_gen.mwh är periodviktad, så summan per timme = timmens medeleffekt i MW
+-- oavsett om källan är kvart eller timme.
+CREATE TEMP TABLE hy AS
+SELECT zone, CASE kraftslag WHEN 'Vind' THEN 'v' ELSE 'k' END AS slag,
+       date_trunc('hour', ts) AS ts_h, year(date_trunc('hour', ts)) AS y,
+       sum(mwh) AS mw
+FROM fct_gen WHERE kraftslag IN ('Vind', 'Kärnkraft') AND year(ts) >= 2024
+GROUP BY ALL;
+
+-- Installerad effekt per zon, kraftslag och år.
+CREATE TEMP TABLE capy AS
+SELECT z.zone, z.slag, z.y,
+  -- Det högsta av A68 och uppskattningen: A68 kan ligga efter utbyggnaden
+  -- (SE1 2026: 2 278 MW i A68 mot ~2 700 MW uppmätt), och en effekt under
+  -- det uppmätta ger utfall över 100 %.
+  greatest(COALESCE(c.cap_mw, 0), ceil(z.p999 / 100) * 100) AS cap_mw,
+  CASE WHEN c.cap_mw IS NULL THEN 'p999'
+       WHEN c.cap_mw >= ceil(z.p999 / 100) * 100 THEN 'A68'
+       ELSE 'p999>A68' END AS cap_src,
+  CAST(c.cap_mw AS INTEGER) AS a68_mw
+-- 99,9-percentilen i stället för max: enstaka felrapporterade spikar i
+-- A75 (t.ex. en SE2-timme på 7 700 MW 2026) blåser annars upp effekten.
+-- Zoner utan kraftslaget (kärnkraft utanför SE3) har p999 ~ 0 och filtreras.
+FROM (SELECT zone, slag, y, quantile_cont(mw, 0.999) AS p999 FROM hy GROUP BY ALL) z
+LEFT JOIN cap c ON c.zone = z.zone AND c.y = z.y AND c.slag = z.slag
+WHERE z.p999 > 10;
 
 COPY (
   -- Grannen är den del av gränssträngen som inte är zonen själv
@@ -58,34 +92,14 @@ COPY (
 ) TO 'viz/data/granser-trade.json' (FORMAT json, ARRAY true);
 
 COPY (
-  -- fct_gen.mwh är periodviktad, så summan per timme = timmens medeleffekt
-  -- i MW oavsett om källan är kvart eller timme.
-  WITH h AS (
-    SELECT zone, date_trunc('hour', ts) AS ts_h, sum(mwh) AS mw
-    FROM fct_gen WHERE kraftslag = 'Vind' AND year(ts) >= 2024 GROUP BY ALL
-  ),
-  hy AS (SELECT *, year(ts_h) AS y FROM h),
-  capy AS (
-    SELECT z.zone, z.y,
-      -- Det högsta av A68 och uppskattningen: A68 kan ligga efter utbyggnaden
-      -- (SE1 2026: 2 278 MW i A68 mot ~2 700 MW uppmätt), och en effekt under
-      -- det uppmätta ger utfall över 100 %.
-      greatest(COALESCE(c.cap_mw, 0), ceil(z.p999 / 100) * 100) AS cap_mw,
-      CASE WHEN c.cap_mw IS NULL THEN 'p999'
-           WHEN c.cap_mw >= ceil(z.p999 / 100) * 100 THEN 'A68'
-           ELSE 'p999>A68' END AS cap_src,
-      CAST(c.cap_mw AS INTEGER) AS a68_mw
-    -- 99,9-percentilen i stället för max: enstaka felrapporterade spikar i
-    -- A75 (t.ex. en SE2-timme på 7 700 MW 2026) blåser annars upp effekten.
-    FROM (SELECT zone, y, quantile_cont(mw, 0.999) AS p999 FROM hy GROUP BY ALL) z
-    LEFT JOIN cap c ON c.zone = z.zone AND c.y = z.y
-  ),
+  WITH hv AS (SELECT * FROM hy WHERE slag = 'v'),
+  cv AS (SELECT * FROM capy WHERE slag = 'v'),
   f AS (
-    SELECT hy.*, capy.cap_mw, capy.cap_src, capy.a68_mw, hy.mw < 0.05 * capy.cap_mw AS low,
-      lag(hy.ts_h) OVER w AS pts,
-      lag(hy.mw < 0.05 * capy.cap_mw) OVER w AS plow
-    FROM hy JOIN capy USING (zone, y)
-    WINDOW w AS (PARTITION BY hy.zone, hy.y ORDER BY hy.ts_h)
+    SELECT hv.*, cv.cap_mw, cv.cap_src, cv.a68_mw, hv.mw < 0.05 * cv.cap_mw AS low,
+      lag(hv.ts_h) OVER w AS pts,
+      lag(hv.mw < 0.05 * cv.cap_mw) OVER w AS plow
+    FROM hv JOIN cv USING (zone, y)
+    WINDOW w AS (PARTITION BY hv.zone, hv.y ORDER BY hv.ts_h)
   ),
   -- Ö-numrering: en ny period börjar när timmen är låg och föregående inte
   -- var det, eller när det saknas timmar emellan.
@@ -127,6 +141,31 @@ COPY (
   FROM st LEFT JOIN eps USING (zone, y)
   ORDER BY z, y
 ) TO 'viz/data/granser-wind.json' (FORMAT json, ARRAY true);
+COPY (
+  -- Utfall per dygn i procent av årets installerade effekt, en rad per zon,
+  -- kraftslag och år: doff = dygn sedan 1 jan, cf = utfall i %. Månadsmedel
+  -- räknas i sidan.
+  WITH d AS (
+    SELECT hy.zone, hy.slag, hy.y, CAST(hy.ts_h AS DATE) AS dag,
+           avg(hy.mw) / any_value(capy.cap_mw) * 100 AS cf
+    FROM hy JOIN capy USING (zone, slag, y)
+    GROUP BY ALL
+    -- Bara (nästan) hela dygn: innevarande dygn vid uppdateringen har annars
+    -- bara några timmar. 23 släpper igenom dygnet då sommartiden börjar.
+    HAVING count(*) >= 23
+  )
+  SELECT zone AS z, slag AS k, y,
+         -- doff = dygn sedan 1 januari år y. Saknade dygn blir luckor i
+         -- stället för att resten av serien förskjuts.
+         list(date_diff('day', CAST(make_date(y, 1, 1) AS DATE), dag) ORDER BY dag) AS doff,
+         list(round(cf, 1) ORDER BY dag) AS cf
+  FROM d GROUP BY ALL ORDER BY z, k, y
+) TO 'viz/data/granser-daily.json' (FORMAT json, ARRAY true);
+
+COPY (
+  SELECT zone AS z, slag AS k, y, CAST(cap_mw AS INTEGER) AS cap_mw, cap_src, a68_mw
+  FROM capy ORDER BY z, k, y
+) TO 'viz/data/granser-cap.json' (FORMAT json, ARRAY true);
 SQL
 
 {
@@ -134,6 +173,10 @@ SQL
   cat viz/data/granser-trade.json
   printf ', wind: '
   cat viz/data/granser-wind.json
+  printf ', daily: '
+  cat viz/data/granser-daily.json
+  printf ', cap: '
+  cat viz/data/granser-cap.json
   printf ' };\n'
 } > viz/data/granser-data.js
 

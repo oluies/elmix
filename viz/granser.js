@@ -52,7 +52,8 @@
 
   // ---------------------------------------------------------- rendering
   let chart = null
-  function render () {
+  // arsbyte: årsväljaren påverkar inte dygnsdiagrammet, så det ritas inte om.
+  function render (arsbyte = false) {
     $('title').textContent = t('Gränsöverskridande handel & vindkraft', 'Cross-border trade & wind power')
     $('lead').textContent = t(
       'Inom EU:s inre elmarknad heter det inte export och import utan gränsöverskridande handel (cross-border trade) mellan elområden. Nettoposition = utgående minus inkommande flöden under året; positivt värde betyder nettoutflöde.',
@@ -82,7 +83,7 @@
       const b = document.createElement('button')
       b.textContent = y; b.classList.toggle('active', y === year)
       b.setAttribute('aria-pressed', String(y === year))
-      b.onclick = () => { year = y; render() }
+      b.onclick = () => { year = y; render(true) }
       yp.appendChild(b)
     })
     const wy = G.wind.filter(r => r.y === year)
@@ -177,6 +178,104 @@
       'Installed capacity from ENTSO-E (A68, onshore and offshore wind), or the 99.9th percentile of hourly output rounded up to 100 MW if that is higher.' +
         (wy.some(r => r.cap_src === 'p999') ? ' * A68 is missing for the year; capacity is estimated from output, which slightly understates it and so overstates output in percent.' : '') +
         (wy.some(r => r.cap_src === 'p999>A68') ? ' ** A68 is lower than what the zone actually produced and probably lags the build-out; the estimate is used instead.' : '') + ' Times are Swedish local time.')
+    if (!arsbyte) renderCf()
+  }
+
+  // ---------------------------------------------------------- dygn & månad
+  // Utfall i % av installerad effekt per dygn (tunn linje) och månad (tjock),
+  // hela perioden i datan. Effekten är ett årsvärde, så utbyggnad under året
+  // syns inte i nämnaren.
+  const SLAG = { v: ['Vind', 'Wind', '#eb6834'], k: ['Kärnkraft', 'Nuclear', '#1baf7a'] }
+  let cfZone = 'SE_4', cfSlag = 'v', cfChart = null
+  const harSerie = (z, k) => (G.daily || []).some(r => r.z === z && r.k === k)
+
+  function knappar (id, val, aktiv, ok, klick) {
+    const fs = $(id)
+    fs.querySelectorAll('button').forEach(b => b.remove())
+    val.forEach(([v, lbl]) => {
+      const b = document.createElement('button')
+      b.textContent = lbl
+      b.disabled = !ok(v)
+      b.classList.toggle('active', v === aktiv)
+      b.setAttribute('aria-pressed', String(v === aktiv))
+      b.onclick = () => klick(v)
+      fs.appendChild(b)
+    })
+  }
+
+  function renderCf () {
+    if (!harSerie(cfZone, cfSlag)) cfSlag = 'v'
+    $('cf-title').textContent = t('Utfall mot installerad effekt per dygn och månad', 'Output against installed capacity by day and month')
+    $('cf-lead').textContent = t(
+      'Medeleffekt i procent av installerad effekt. Tunn linje = dygnsmedel, tjock = månadsmedel. Dra i reglaget under diagrammet för att zooma.',
+      'Mean output as a percentage of installed capacity. Thin line = daily mean, thick = monthly mean. Drag the slider below the chart to zoom.')
+    $('cf-zone-legend').textContent = t('Elområde', 'Bidding zone')
+    $('cf-slag-legend').textContent = t('Kraftslag', 'Source')
+    knappar('cf-zone', ['SE_1', 'SE_2', 'SE_3', 'SE_4'].map(z => [z, zname(z)]), cfZone,
+      z => harSerie(z, 'v') || harSerie(z, 'k'), z => { cfZone = z; renderCf() })
+    knappar('cf-slag', Object.entries(SLAG).map(([k, v]) => [k, t(v[0], v[1])]), cfSlag,
+      k => harSerie(cfZone, k), k => { cfSlag = k; renderCf() })
+
+    const rs = (G.daily || []).filter(r => r.z === cfZone && r.k === cfSlag).sort((a, b) => a.y - b.y)
+    const dag = [], man = {}
+    rs.forEach(r => r.doff.forEach((o, i) => {
+      const d = new Date(Date.UTC(r.y, 0, 1 + o))
+      dag.push([d.getTime(), r.cf[i]])
+      const m = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 15)
+      ;(man[m] = man[m] || []).push(r.cf[i])
+    }))
+    // Månader med under 7 dygn data (pågående månad) ritas inte - ett par
+    // dygns medel ser annars ut som ett språng i månadskurvan.
+    const manad = Object.entries(man).filter(([, xs]) => xs.length >= 7)
+      .map(([m, xs]) => [+m, +(xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(1)])
+      .sort((a, b) => a[0] - b[0])
+    const farg = SLAG[cfSlag][2]
+    const ymax = Math.max(100, ...dag.map(p => p[1]))
+
+    if (window.echarts && dag.length) {
+      cfChart = cfChart || echarts.init($('cf-chart'))
+      // Dygnen är UTC-midnatt för svenskt kalenderdygn: visa dem i UTC, annars
+      // flyttas varje datum ett dygn bakåt för besökare väster om UTC.
+      const fmtDag = ms => new Date(ms).toLocaleDateString(lang === 'en' ? 'en-GB' : 'sv-SE', { timeZone: 'UTC' })
+      // Behåll zoomen när diagrammet ritas om (byte av zon, kraftslag, språk).
+      const dz = cfChart.getOption()?.dataZoom?.[0]
+      const zoom = dz ? { start: dz.start, end: dz.end } : {}
+      cfChart.setOption({
+        useUTC: true,
+        animation: false,
+        grid: { left: 52, right: 24, top: 40, bottom: 76 },
+        legend: { top: 6, data: [t('Dygnsmedel', 'Daily mean'), t('Månadsmedel', 'Monthly mean')] },
+        tooltip: {
+          trigger: 'axis',
+          formatter: ps => fmtDag(ps[0].value[0]) + '<br>' +
+            ps.map(p => `${p.marker}${p.seriesName}: ${nf(p.value[1])} %`).join('<br>')
+        },
+        xAxis: { type: 'time' },
+        yAxis: { type: 'value', min: 0, max: Math.ceil(ymax / 10) * 10, axisLabel: { formatter: '{value} %' } },
+        dataZoom: [{ type: 'slider', bottom: 18, height: 22, ...zoom }, { type: 'inside', ...zoom }],
+        series: [
+          { name: t('Dygnsmedel', 'Daily mean'), type: 'line', data: dag, showSymbol: false,
+            lineStyle: { width: 1, color: farg, opacity: 0.45 }, itemStyle: { color: farg },
+            markLine: cfSlag === 'v' ? {
+              silent: true, symbol: 'none', lineStyle: { type: 'dashed', color: '#1f1f1d', width: 1 },
+              label: { formatter: '5 %', position: 'insideEndTop' }, data: [{ yAxis: 5 }]
+            } : undefined },
+          { name: t('Månadsmedel', 'Monthly mean'), type: 'line', data: manad, symbolSize: 6,
+            lineStyle: { width: 2.5, color: farg }, itemStyle: { color: farg } }
+        ]
+      }, true)
+      $('cf-chart').setAttribute('aria-label', t(`${SLAG[cfSlag][0]} i ${zname(cfZone)}: utfall i procent av installerad effekt`,
+        `${SLAG[cfSlag][1]} in ${zname(cfZone)}: output as a percentage of installed capacity`))
+    }
+
+    const caps = (G.cap || []).filter(r => r.z === cfZone && r.k === cfSlag).sort((a, b) => a.y - b.y)
+    const kalla = r => r.cap_src === 'A68' ? 'A68' : r.cap_src === 'p999>A68'
+      ? t(`uppskattad, A68 ${nf(r.a68_mw, 0)} MW för lågt`, `estimated, A68 ${nf(r.a68_mw, 0)} MW too low`)
+      : t('uppskattad', 'estimated')
+    $('cf-foot').textContent = t('Installerad effekt: ', 'Installed capacity: ') +
+      caps.map(r => `${r.y} ${nf(r.cap_mw, 0)} MW (${kalla(r)})`).join(', ') + '. ' + t(
+      'Effekten är ett årsvärde (ENTSO-E A68, eller årets 99,9-percentil av timproduktionen om den är högre), så utbyggnad under året syns inte i nämnaren.',
+      'Capacity is an annual value (ENTSO-E A68, or the 99.9th percentile of hourly output if higher), so build-out during the year is not reflected in the denominator.')
   }
 
   // ---------------------------------------------------------- språk
@@ -196,6 +295,6 @@
     sw.appendChild(b)
   })
   for (const c of sw.children) c.classList.toggle('active', c.textContent === lang.toUpperCase())
-  window.addEventListener('resize', () => chart && chart.resize())
+  window.addEventListener('resize', () => { chart && chart.resize(); cfChart && cfChart.resize() })
   render()
 })()
