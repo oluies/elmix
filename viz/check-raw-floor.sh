@@ -72,11 +72,16 @@ fi
 # 2. Filerna som finns måste ha rader, och vara färska. En trunkerad fil
 #    (t.ex. bara januari) passerar en ren existenskontroll men publicerar
 #    ändå fel data.
+# Åldern mäts mot årets slut, inte mot idag. Ett avslutat år (fetch-year.sh
+# 2025 körd i december 2026) har data till 31 december och är då komplett -
+# mätt mot now() blev det "336 dagar gammal" och bygget föll trots färsk
+# omhämtning (2026-12-02). För innevarande år är least() = now(), som förut.
+REF="least(now(), TIMESTAMPTZ '$((YEAR + 1))-01-01 00:00:00 Europe/Stockholm')"
 sql=""
 for slag in $HARDA $MJUKA; do
   ls data/raw/"$slag"/SE_*_"$YEAR".parquet >/dev/null 2>&1 || continue
   [ -n "$sql" ] && sql="$sql UNION ALL "
-  sql="$sql SELECT '$slag', zone, count(*), date_diff('day', max(ts), now())
+  sql="$sql SELECT '$slag', zone, count(*), date_diff('day', max(ts), $REF)
        FROM read_parquet('data/raw/$slag/SE_*_${YEAR}.parquet') GROUP BY zone"
 done
 
