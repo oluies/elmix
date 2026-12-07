@@ -178,8 +178,87 @@
       'Installed capacity from ENTSO-E (A68, onshore and offshore wind), or the 99.9th percentile of hourly output rounded up to 100 MW if that is higher.' +
         (wy.some(r => r.cap_src === 'p999') ? ' * A68 is missing for the year; capacity is estimated from output, which slightly understates it and so overstates output in percent.' : '') +
         (wy.some(r => r.cap_src === 'p999>A68') ? ' ** A68 is lower than what the zone actually produced and probably lags the build-out; the estimate is used instead.' : '') + ' Times are Swedish local time.')
-    if (!arsbyte) renderCf()
+    if (!arsbyte) { renderCf(); renderTm() }
   }
+
+  // ---------------------------------------------------------- handel per månad
+  // Staplar per månad och granne: utgående uppåt, inkommande nedåt, plus
+  // nettolinje. Färgen följer grannen (fast per land), inte ordningen;
+  // grannar inom Sverige får gråskala så att utlandsflödena sticker ut.
+  const NB_FARG = { Norge: '#2a78d6', Danmark: '#eb6834', Finland: '#1baf7a', Tyskland: '#eda100',
+    Polen: '#e87ba4', Litauen: '#008300', SE1: '#5f5e58', SE2: '#86857e', SE3: '#a9a8a1', SE4: '#c9c8c1' }
+  let tmZon = 'SE_4', tmChart = null
+  const nbNyckel = nb => isForeign(nb) ? COUNTRY(nb)[0] : zname(nb)
+  const nbNamn = k => { const e = Object.entries({ Norge: 'Norway', Danmark: 'Denmark', Finland: 'Finland', Tyskland: 'Germany', Polen: 'Poland', Litauen: 'Lithuania' }); const h = e.find(x => x[0] === k); return h ? t(h[0], h[1]) : k }
+
+  function renderTm () {
+    const TM = G.tradeM || []
+    const visa = TM.length > 0
+    for (const id of ['tm-title', 'tm-lead', 'tm-zone', 'tm-chart', 'tm-foot']) $(id).hidden = !visa
+    if (!visa) return
+    $('tm-title').textContent = t('Utgående och inkommande per månad', 'Outgoing and incoming by month')
+    $('tm-lead').textContent = t(
+      'Fysiska flöden per månad och granne i GWh: utgående uppåt, inkommande nedåt. Linjen är nettoutflödet. "Sverige" visar bara flöden över landets gränser, per grannland.',
+      'Physical flows by month and neighbour in GWh: outgoing up, incoming down. The line is the net outflow. "Sweden" shows only flows across the national border, by neighbouring country.')
+    $('tm-zone-legend').textContent = t('Elområde', 'Bidding zone')
+    knappar('tm-zone', [['SE_1', 'SE1'], ['SE_2', 'SE2'], ['SE_3', 'SE3'], ['SE_4', 'SE4'], ['SE', t('Sverige', 'Sweden')]], tmZon,
+      () => true, z => { tmZon = z; renderTm() })
+
+    // Summera per granne (land för utlandsgränser) och månad.
+    const rs = tmZon === 'SE' ? TM.filter(r => isForeign(r.nb)) : TM.filter(r => r.z === tmZon)
+    const man = [...new Set(rs.map(r => r.m))].sort()
+    const per = {}
+    rs.forEach(r => {
+      const k = nbNyckel(r.nb)
+      per[k] = per[k] || {}
+      const c = per[k][r.m] = per[k][r.m] || { in: 0, ut: 0 }
+      c.in += r.in_gwh; c.ut += r.ut_gwh
+    })
+    const ordning = Object.keys(NB_FARG).filter(k => per[k])
+    const netto = man.map(m => ordning.reduce((s, k) => s + ((per[k][m] || {}).ut || 0) - ((per[k][m] || {}).in || 0), 0))
+
+    if (window.echarts && man.length) {
+      tmChart = tmChart || echarts.init($('tm-chart'))
+      const etikett = m => `${MAN_KORT[lang][+m.slice(5) - 1]} ${m.slice(2, 4)}`
+      const series = []
+      ordning.forEach(k => {
+        const c = NB_FARG[k]
+        series.push({ name: nbNamn(k), type: 'bar', stack: 'ut', color: c, barMaxWidth: 22,
+          data: man.map(m => +((per[k][m] || {}).ut || 0).toFixed(0)) })
+        series.push({ name: nbNamn(k), type: 'bar', stack: 'in', color: c, barMaxWidth: 22,
+          data: man.map(m => -(+((per[k][m] || {}).in || 0).toFixed(0))) })
+      })
+      series.push({ name: t('Netto ut', 'Net out'), type: 'line', color: '#1f1f1d', symbolSize: 5,
+        lineStyle: { width: 2 }, z: 10, data: netto.map(v => +v.toFixed(0)) })
+      tmChart.setOption({
+        animation: false,
+        grid: { left: 64, right: 24, top: 44, bottom: 40 },
+        legend: { top: 6, data: [...ordning.map(nbNamn), t('Netto ut', 'Net out')] },
+        tooltip: {
+          trigger: 'axis', axisPointer: { type: 'shadow' },
+          formatter: ps => {
+            const m = man[ps[0].dataIndex]
+            const rad = ordning.map(k => {
+              const c = per[k][m] || { in: 0, ut: 0 }
+              return `<span style="color:${NB_FARG[k]}">●</span> ${nbNamn(k)}: ${t('ut', 'out')} ${nf(c.ut, 0)}, ${t('in', 'in')} ${nf(c.in, 0)}`
+            })
+            return `${etikett(m)}<br>${rad.join('<br>')}<br><b>${t('Netto ut', 'Net out')}: ${nf(netto[ps[0].dataIndex], 0)} GWh</b>`
+          }
+        },
+        xAxis: { type: 'category', data: man.map(etikett) },
+        yAxis: { type: 'value', name: 'GWh', axisLabel: { formatter: v => nf(Math.abs(v), 0) } },
+        series
+      }, true)
+      $('tm-chart').setAttribute('aria-label', t(`Utgående och inkommande flöden per månad, ${tmZon === 'SE' ? 'Sverige' : zname(tmZon)}`,
+        `Outgoing and incoming flows by month, ${tmZon === 'SE' ? 'Sweden' : zname(tmZon)}`))
+    }
+    const sista = man[man.length - 1]
+    $('tm-foot').textContent = t(
+      `Fysiska flöden (ENTSO-E A11), timmedel summerade till GWh per månad. Staplar uppåt = utgående, nedåt = inkommande. Grå = grannar inom Sverige. Senaste månaden (${sista}) kan vara ofullständig.`,
+      `Physical flows (ENTSO-E A11), hourly means summed to GWh per month. Bars up = outgoing, down = incoming. Grey = neighbours inside Sweden. The latest month (${sista}) may be incomplete.`)
+  }
+  const MAN_KORT = { sv: ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'],
+    en: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] }
 
   // ---------------------------------------------------------- dygn & månad
   // Utfall i % av installerad effekt per dygn (tunn linje) och månad (tjock),
@@ -213,8 +292,16 @@
     $('cf-slag-legend').textContent = t('Kraftslag', 'Source')
     knappar('cf-zone', ['SE_1', 'SE_2', 'SE_3', 'SE_4'].map(z => [z, zname(z)]), cfZone,
       z => harSerie(z, 'v') || harSerie(z, 'k'), z => { cfZone = z; renderCf() })
+    // Ett kraftslag som saknas i vald zon är ändå valbart: klicket byter till
+    // första zonen som har det (kärnkraft finns bara i SE3). Gråad knapp
+    // gjorde kärnkraften lätt att missa eftersom diagrammet öppnar på SE4.
+    const ZONER = ['SE_1', 'SE_2', 'SE_3', 'SE_4']
     knappar('cf-slag', Object.entries(SLAG).map(([k, v]) => [k, t(v[0], v[1])]), cfSlag,
-      k => harSerie(cfZone, k), k => { cfSlag = k; renderCf() })
+      k => ZONER.some(z => harSerie(z, k)), k => {
+        cfSlag = k
+        if (!harSerie(cfZone, k)) cfZone = ZONER.find(z => harSerie(z, k))
+        renderCf()
+      })
 
     const rs = (G.daily || []).filter(r => r.z === cfZone && r.k === cfSlag).sort((a, b) => a.y - b.y)
     const dag = [], man = {}
@@ -295,6 +382,6 @@
     sw.appendChild(b)
   })
   for (const c of sw.children) c.classList.toggle('active', c.textContent === lang.toUpperCase())
-  window.addEventListener('resize', () => { chart && chart.resize(); cfChart && cfChart.resize() })
+  window.addEventListener('resize', () => { chart && chart.resize(); cfChart && cfChart.resize(); tmChart && tmChart.resize() })
   render()
 })()
