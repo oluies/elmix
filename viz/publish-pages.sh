@@ -15,6 +15,11 @@ cd "$(dirname "$0")/.."
 # Gränsöverskridande handel + vindstatistik per zon (granser.html). Läser
 # elmix.duckdb och, om den finns, A68-kapaciteten i data/raw/capacity.
 ./viz/export-granser.sh
+# Förbrukningstrend SE (SCB) + Tyskland (Energy-Charts) – icke-fatal, ingen
+# nyckel. Läser docs/data/forbrukning-data.js för Tysklands äldre månader och
+# MÅSTE därför köras före `rm -rf docs` nedan. Fallback: publicerad data.
+./viz/export-forbrukning.sh || echo "VARNING: export-forbrukning misslyckades – förbrukningssidan ej uppdaterad" >&2
+[ -f viz/data/forbrukning-data.js ] || cp docs/data/forbrukning-data.js viz/data/ 2>/dev/null || true
 # DE/FR-förbrukningsmix (fetcheu-data) – bygg bara om rådatan finns.
 if ls data/raw/eu/generation/*.parquet >/dev/null 2>&1; then ./viz/export-consumption-eu.sh; fi
 # Kina vs världen (statisk OWID-årsdata) – icke-fatal om OWID inte svarar.
@@ -77,6 +82,12 @@ cp viz/lagring.html viz/lagring.js docs/
 # Gränshandel & vind – läser granser-data.js, alltid byggd.
 cp viz/granser.html viz/granser.js docs/
 cp viz/data/granser-data.js docs/data/
+# Minskad förbrukning – bara om datan finns (SCB/Energy-Charts kan ha strulat
+# vid första körningen, innan någon fallback finns).
+if [ -f viz/data/forbrukning-data.js ]; then
+  cp viz/forbrukning.html viz/forbrukning.js docs/
+  cp viz/data/forbrukning-data.js docs/data/
+fi
 # Modellsektionen – fristående sidor, ingen data och inga byggberoenden.
 mkdir -p docs/modell
 cp viz/modell/*.html docs/modell/
