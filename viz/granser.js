@@ -213,8 +213,16 @@
     $('cf-slag-legend').textContent = t('Kraftslag', 'Source')
     knappar('cf-zone', ['SE_1', 'SE_2', 'SE_3', 'SE_4'].map(z => [z, zname(z)]), cfZone,
       z => harSerie(z, 'v') || harSerie(z, 'k'), z => { cfZone = z; renderCf() })
+    // Ett kraftslag som saknas i vald zon är ändå valbart: klicket byter till
+    // första zonen som har det (kärnkraft finns bara i SE3). Gråad knapp
+    // gjorde kärnkraften lätt att missa eftersom diagrammet öppnar på SE4.
+    const ZONER = ['SE_1', 'SE_2', 'SE_3', 'SE_4']
     knappar('cf-slag', Object.entries(SLAG).map(([k, v]) => [k, t(v[0], v[1])]), cfSlag,
-      k => harSerie(cfZone, k), k => { cfSlag = k; renderCf() })
+      k => ZONER.some(z => harSerie(z, k)), k => {
+        cfSlag = k
+        if (!harSerie(cfZone, k)) cfZone = ZONER.find(z => harSerie(z, k))
+        renderCf()
+      })
 
     const rs = (G.daily || []).filter(r => r.z === cfZone && r.k === cfSlag).sort((a, b) => a.y - b.y)
     const dag = [], man = {}
