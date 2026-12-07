@@ -6,6 +6,7 @@
 #          FYSISKA flödena (A11, raw_flows). Import positiv, export negativ,
 #          precis som i raw_flows. Timmedel först, så kvarts- och timdata
 #          väger lika (samma grepp som export-consumption.sh).
+#   tradeM: samma flöden per månad i GWh (zon, granne, månad).
 #   wind:  timvis vindproduktion per zon och år: lägsta timme, timmar under
 #          1/2/5 % av installerad effekt, antal perioder under 5 %, längsta.
 #   daily: utfall per dygn i % av installerad effekt, vind och kärnkraft,
@@ -92,6 +93,24 @@ COPY (
 ) TO 'viz/data/granser-trade.json' (FORMAT json, ARRAY true);
 
 COPY (
+  -- Samma flöden per månad (GWh): in- och utgående per zon och granne.
+  WITH h AS (
+    SELECT zone, border, date_trunc('hour', ts) AS ts_h, avg(mw) AS mw
+    FROM raw_flows WHERE year(ts) >= 2024 GROUP BY ALL
+  ),
+  nb AS (
+    SELECT zone, strftime(ts_h, '%Y-%m') AS m, mw,
+      CASE WHEN split_part(border, '>', 1) = zone THEN split_part(border, '>', 2)
+           ELSE split_part(border, '>', 1) END AS granne
+    FROM h
+  )
+  SELECT zone AS z, granne AS nb, m,
+         round(sum(greatest(mw, 0)) / 1e3, 1)  AS in_gwh,
+         round(sum(greatest(-mw, 0)) / 1e3, 1) AS ut_gwh
+  FROM nb GROUP BY ALL ORDER BY z, nb, m
+) TO 'viz/data/granser-trade-m.json' (FORMAT json, ARRAY true);
+
+COPY (
   WITH hv AS (SELECT * FROM hy WHERE slag = 'v'),
   cv AS (SELECT * FROM capy WHERE slag = 'v'),
   f AS (
@@ -171,6 +190,8 @@ SQL
 {
   printf 'window.elmixGranser = { updated: "%s", trade: ' "$(date -u +%Y-%m-%d)"
   cat viz/data/granser-trade.json
+  printf ', tradeM: '
+  cat viz/data/granser-trade-m.json
   printf ', wind: '
   cat viz/data/granser-wind.json
   printf ', daily: '
