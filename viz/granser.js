@@ -223,9 +223,9 @@
       const series = []
       ordning.forEach(k => {
         const c = NB_FARG[k]
-        series.push({ name: nbNamn(k), type: 'bar', stack: 'ut', color: c, barMaxWidth: 22,
+        series.push({ name: nbNamn(k), type: 'bar', stack: 'tm', color: c, barMaxWidth: 22,
           data: man.map(m => +((per[k][m] || {}).ut || 0).toFixed(0)) })
-        series.push({ name: nbNamn(k), type: 'bar', stack: 'in', color: c, barMaxWidth: 22,
+        series.push({ name: nbNamn(k), type: 'bar', stack: 'tm', color: c, barMaxWidth: 22,
           data: man.map(m => -(+((per[k][m] || {}).in || 0).toFixed(0))) })
       })
       series.push({ name: t('Netto ut', 'Net out'), type: 'line', color: '#1f1f1d', symbolSize: 5,
