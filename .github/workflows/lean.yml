@@ -1,0 +1,47 @@
+name: Lean
+
+# Egen workflow i stället för ett jobb i ci.yml: Mathlib-bygget ska bara köras
+# när formaliseringen faktiskt ändras, och paths-filter gäller hela workflowen.
+on:
+  push:
+    branches: [main]
+    paths: ["lean/**", ".github/workflows/lean.yml"]
+  pull_request:
+    paths: ["lean/**", ".github/workflows/lean.yml"]
+
+jobs:
+  build:
+    name: Bygg + kontrollera bevis
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: lean
+    steps:
+      - uses: actions/checkout@v7
+      - name: Installera elan
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # Cachar bara Mathlibs komprimerade .ltar-filer (~1,3 GB), inte hela
+      # lean/.lake (~7 GB). Repots cachegräns är 10 GB med LRU-vräkning, och
+      # rådatacachen i refresh.yml får inte trängas ut - tappas den kör
+      # backfillen i timmar. Nyckeln följer manifestet: ny Mathlib-version =
+      # ny cache.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/mathlib
+          key: mathlib-${{ runner.os }}-${{ hashFiles('lean/lake-manifest.json', 'lean/lean-toolchain') }}
+      - name: Hämta Mathlib-cache
+        run: lake exe cache get
+      - name: Bygg
+        # lake build varnar bara för sorry - grinda på loggen så att ett
+        # ofullständigt bevis fäller bygget.
+        run: |
+          set -euo pipefail
+          lake build 2>&1 | tee build.log
+          if grep -qE "declaration uses .sorry." build.log; then
+            echo "::error::Formaliseringen innehåller sorry"
+            exit 1
+          fi
