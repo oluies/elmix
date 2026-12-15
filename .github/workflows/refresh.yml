@@ -33,6 +33,21 @@ jobs:
           distribution: temurin
           java-version: '25'
 
+      # Samma Mill-cache som ci.yml (samma sökvägar och nyckel, så körningen
+      # återställer det CI senast sparade på main). Utan den laddar varje
+      # ./mill-anrop ner Mill-binären från Maven Central på nytt - 2026-12-09
+      # svarade repo1.maven.org 429 på alla försök och hela körningen föll
+      # innan ett enda API-anrop gjorts.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.cache/mill
+            out
+            viz/out
+          key: mill-${{ runner.os }}-${{ hashFiles('Elmix.scala', 'viz/build.mill', '.mill-version') }}
+          restore-keys: mill-${{ runner.os }}-
+
       - name: Installera DuckDB CLI
         # Pinnad till samma version som org.duckdb:duckdb_jdbc i Elmix.scala
         # (2.0.0.0). Vakterna laser samma filer som drivrutinen skriver, sa CLI
