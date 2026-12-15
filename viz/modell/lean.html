@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elmix &#183; The model in Lean</title>
+</head>
+<body>
+<nav class="sitenav">
+  <a href="../index.html">&#8592; Elmix</a>
+  <a href="index.html">Modell</a>
+  <a href="system.html">Systemet</a>
+  <a href="gate.html">Grinden (v5)</a>
+  <a href="elpannor.html">Elpannor FI/SE</a>
+  <a href="../lagring.html">Lagring</a>
+  <a href="batterier.html">Batterier</a>
+  <a href="obalans.html">Obalans</a>
+  <a href="olja.html">Olja</a>
+  <a href="verifiering.html">Verifiering</a>
+  <a href="lean.html">Lean</a>
+  <a href="referenser.html">Referenser</a>
+</nav>
+<style>
+:root{--ground:#f6f7f5;--panel:#fffffe;--ink:#161d1b;--ink2:#46534f;--ink3:#7b8683;--rule:#e2e6e2;
+ --pos:#2f7d4f;--neg:#c0392b;--gate:#0f6b80;--flex:#1a7f6b;--pol:#6b4a9e;--ind:#94671c;--dc:#8a4fb5;--eco:#b8402e;--code:#eef1ee;}
+@media (prefers-color-scheme:dark){:root{--ground:#121716;--panel:#181f1e;--ink:#e9eeec;--ink2:#a8b4b1;--ink3:#7e8b88;--rule:#242d2b;
+ --pos:#5cba82;--neg:#e8795c;--gate:#4fc0d8;--flex:#48c5aa;--pol:#a98ede;--ind:#d1a252;--dc:#c08ae8;--eco:#e8795c;--code:#1f2827;}}
+:root[data-theme="light"]{--ground:#f6f7f5;--panel:#fffffe;--ink:#161d1b;--ink2:#46534f;--ink3:#7b8683;--rule:#e2e6e2;
+ --pos:#2f7d4f;--neg:#c0392b;--gate:#0f6b80;--flex:#1a7f6b;--pol:#6b4a9e;--ind:#94671c;--dc:#8a4fb5;--eco:#b8402e;--code:#eef1ee;}
+:root[data-theme="dark"]{--ground:#121716;--panel:#181f1e;--ink:#e9eeec;--ink2:#a8b4b1;--ink3:#7e8b88;--rule:#242d2b;
+ --pos:#5cba82;--neg:#e8795c;--gate:#4fc0d8;--flex:#48c5aa;--pol:#a98ede;--ind:#d1a252;--dc:#c08ae8;--eco:#e8795c;--code:#1f2827;}
+body{background:var(--ground);color:var(--ink);margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;}
+.page{max-width:1000px;margin:0 auto;padding:44px 22px 72px;display:flex;flex-direction:column;gap:26px;}
+.eyebrow{font:600 11.5px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--ink3);}
+h1{font:700 34px/1.14 ui-sans-serif,system-ui,sans-serif;letter-spacing:-.021em;margin:8px 0 0;text-wrap:balance;max-width:24ch;}
+h2{font:700 22px/1.25 ui-sans-serif,system-ui,sans-serif;margin:18px 0 0;padding-top:18px;border-top:1px solid var(--rule);}
+.deck{color:var(--ink2);font-size:16.5px;max-width:70ch;margin:12px 0 0;}
+.lead{color:var(--ink2);font-size:15.2px;max-width:72ch;margin:0;}
+.decl{border:1px solid var(--rule);border-radius:5px;padding:16px 20px;background:var(--panel);}
+.decl h3{font:600 15px/1.3 ui-monospace,Menlo,monospace;margin:0 0 4px;color:var(--ink);}
+.kind{font:600 10.5px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:.09em;text-transform:uppercase;
+ display:inline-block;padding:3px 8px;border-radius:3px;margin-bottom:10px;border:1px solid var(--rule);color:var(--ink3);}
+.kind.thm{border-color:var(--pos);color:var(--pos);}
+.kind.def{border-color:var(--gate);color:var(--gate);}
+.kind.neg{border-color:var(--neg);color:var(--neg);}
+.decl p{margin:8px 0 0;font-size:14.6px;color:var(--ink2);max-width:75ch;}
+pre{background:var(--code);border-radius:4px;padding:12px 14px;margin:6px 0 0;overflow-x:auto;
+ font:13px/1.5 ui-monospace,Menlo,monospace;color:var(--ink);}
+code{font:13.5px ui-monospace,Menlo,monospace;color:var(--ink);}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px 34px;}
+.note h3{font:600 12px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--ink3);margin:0 0 7px;padding-bottom:7px;border-bottom:1px solid var(--rule);}
+.note p{margin:0 0 9px;font-size:14.6px;color:var(--ink2);}
+.src{font-size:12.5px;color:var(--ink3);border-top:1px solid var(--rule);padding-top:16px;}
+a{color:var(--gate);}
+.sitenav{max-width:1300px;margin:0 auto;padding:12px 22px 0;display:flex;gap:16px;
+flex-wrap:wrap;font-size:13.5px;align-items:baseline;}
+.sitenav a{color:var(--ink3);text-decoration:none;}
+.sitenav a:hover{color:var(--ink);text-decoration:underline;}
+</style>
+<div class="page">
+<header>
+ <div class="eyebrow">Cannibalization model &#183; formal version</div>
+ <h1>The model in Lean, declaration by declaration</h1>
+ <p class="deck">The v5 model on <a href="gate.html">Grinden</a> is written down in Lean 4 with Mathlib, in <a href="https://github.com/oluies/elmix/blob/main/lean/Elmix/Gate.lean">lean/Elmix/Gate.lean</a>. The compiler checks every proof, and CI fails if any proof is left as <code>sorry</code>. This page walks through the file in order. It has three parts: the loop diagram as a signed graph, the two gates, and the cannibalization link.</p>
+</header>
+
+<div class="notes">
+ <div class="note"><h3>What a proof here means</h3><p>Every theorem has the form "if these assumptions hold, this follows". The sign of each arrow and the shape of the price curve are empirical claims. Lean cannot check those. It checks that the conclusions the model draws really do follow from them.</p></div>
+ <div class="note"><h3>Building it</h3><p><code>cd lean &amp;&amp; lake exe cache get &amp;&amp; lake build</code>. It is pinned to Mathlib v4.36.0. The <code>Lean</code> workflow runs the same build whenever anything under <code>lean/</code> changes.</p></div>
+</div>
+
+<h2>1 &#183; The loop diagram as a signed graph</h2>
+<p class="lead">A causal loop diagram is a directed graph whose edges carry a sign. A loop's polarity is the product of its edge signs. An odd number of negative edges makes the loop balancing (B), and an even number makes it reinforcing (R). This part encodes the edges exactly as they are drawn on the Grinden page and checks the four loop labels.</p>
+
+<div class="decl"><span class="kind def">inductive</span><h3>Sign</h3>
+<pre>inductive Sign | pos | neg</pre>
+<p>The two possible link polarities. <code>pos</code> means "more of A gives more of B", and <code>neg</code> means "more of A gives less of B". The type derives <code>DecidableEq</code>, so Lean can compare signs by computation.</p></div>
+
+<div class="decl"><span class="kind def">def</span><h3>Sign.mul</h3>
+<pre>def Sign.mul : Sign → Sign → Sign
+  | .pos, s => s
+  | .neg, .pos => .neg
+  | .neg, .neg => .pos</pre>
+<p>Composes two signs, by the same rule as multiplying &#177;1. If A raises B and B lowers C, then A lowers C. Two negatives cancel.</p></div>
+
+<div class="decl"><span class="kind def">inductive</span><h3>Node</h3>
+<pre>inductive Node
+  | investment | capacity | glut | capture | hoursBelow | breakeven
+  | taxTariff | carbon | gridGranted | queue | maturityRule | dataCentres
+  | flexDemand | industry | gdp | industrialPrice</pre>
+<p>The sixteen quantities in the two diagrams. Fifteen come from the main diagram. <code>industrialPrice</code> appears only in the B3 affordability diagram. It is the all-in price a smelter pays, and it is a separate quantity from the capture price.</p></div>
+
+<div class="decl"><span class="kind def">def</span><h3>edges</h3>
+<pre>def edges : List (Node × Node × Sign) :=
+  [ (investment, capacity, pos), (capacity, glut, pos)
+  , (glut, capture, neg),        (capture, investment, pos)
+  , (glut, hoursBelow, pos),     (breakeven, hoursBelow, pos)
+  , (taxTariff, breakeven, neg), (carbon, breakeven, pos)
+  , (maturityRule, queue, neg),  (queue, gridGranted, neg)
+  , (dataCentres, queue, pos),   (hoursBelow, flexDemand, pos)
+  , (gridGranted, flexDemand, pos), (flexDemand, glut, neg)
+  , (flexDemand, industry, pos), (industry, gdp, pos)
+  , (gdp, flexDemand, pos)
+  , (glut, industrialPrice, neg), (taxTariff, industrialPrice, pos)
+  , (industrialPrice, industry, neg) ]</pre>
+<p>All twenty arrows as triples of source, target and sign. They were read off the SVG geometry of the two diagrams, so the list is the published picture and not a reinterpretation of it. If the drawing changes, this list has to change with it, and the theorems below will then say whether the loop labels still hold.</p></div>
+
+<div class="decl"><span class="kind def">def</span><h3>edgeSign</h3>
+<pre>def edgeSign (a b : Node) : Option Sign :=
+  (edges.find? (fun e => e.1 == a &amp;&amp; e.2.1 == b)).map (·.2.2)</pre>
+<p>Looks up the arrow from <code>a</code> to <code>b</code>. It returns <code>some s</code> with the arrow's sign, or <code>none</code> if the diagram has no such arrow. Returning an <code>Option</code> rather than a default sign is deliberate: a missing arrow is an error to report, not a positive link.</p></div>
+
+<div class="decl"><span class="kind def">def</span><h3>loopSign</h3>
+<pre>def loopSign : List Node → Option Sign
+  | [] => none
+  | n :: ns =>
+    let path := n :: ns ++ [n]
+    (path.zip path.tail).foldlM (fun acc (a, b) => (edgeSign a b).map acc.mul) pos</pre>
+<p>Takes a loop given as its nodes in order, closes it by appending the first node again, and multiplies the sign of each consecutive edge. <code>foldlM</code> in the <code>Option</code> monad stops at the first missing edge. The whole result is then <code>none</code>, meaning "this is not a loop in the diagram", and no polarity is reported for it.</p></div>
+
+<div class="decl"><span class="kind thm">theorem</span><h3>B1_balancing</h3>
+<pre>theorem B1_balancing : loopSign [investment, capacity, glut, capture] = some neg := by
+  decide</pre>
+<p><b>The trap.</b> Investment builds capacity, capacity deepens the glut, the glut lowers the capture price, and a lower capture price weakens the incentive to invest. One negative edge makes the loop balancing, so wind and solar build-out limits itself. <code>decide</code> evaluates <code>loopSign</code> and checks the result, which is possible because every type involved is finite and decidable.</p></div>
+
+<div class="decl"><span class="kind thm">theorem</span><h3>B2_balancing</h3>
+<pre>theorem B2_balancing : loopSign [glut, hoursBelow, flexDemand] = some neg := by
+  decide</pre>
+<p><b>The exit.</b> A deeper glut gives more hours below the breakeven price. More such hours draw in flexible electrified demand, and that demand absorbs the glut. The loop is balancing, so flexible demand is what limits the glut. The gates sit on this loop.</p></div>
+
+<div class="decl"><span class="kind thm">theorem</span><h3>R1_reinforcing</h3>
+<pre>theorem R1_reinforcing : loopSign [flexDemand, industry, gdp] = some pos := by
+  decide</pre>
+<p><b>The spiral.</b> Electrified heat keeps industry viable, industry produces value-added, and value-added funds grid and flexibility. All three edges are positive, so the loop amplifies in either direction. Germany is the loop running downward.</p></div>
+
+<div class="decl"><span class="kind thm">theorem</span><h3>B3_balancing</h3>
+<pre>theorem B3_balancing :
+    loopSign [glut, industrialPrice, industry, gdp, flexDemand] = some neg := by
+  decide</pre>
+<p><b>Affordability.</b> The glut lowers the industrial price (−), and a lower price keeps industry alive (−). Industry feeds GDP (+), GDP funds flexibility (+), and flexibility drains the glut (−). Three negatives make the loop balancing. The two negatives at the start cancel, which is why "cheaper power helps industry" enters as a positive overall effect.</p></div>
+
+<div class="decl"><span class="kind thm">theorem</span><h3>queue_not_in_loop</h3>
+<pre>theorem queue_not_in_loop : loopSign [queue, gridGranted] = none := by
+  decide</pre>
+<p>This checks the checker. The queue lowers grid connection, but no arrow runs back from grid connection to the queue, so <code>loopSign</code> must reject the pair. Without this test, a <code>loopSign</code> that accepted anything would let the four theorems above pass vacuously. The theorem also states a structural fact: gate 2 is driven from outside every loop.</p></div>
+
+<h2>2 &#183; The two gates</h2>
+<p class="lead">The diagram cannot express the central claim of v5. Flexible demand needs gate 1 <i>and</i> gate 2, and a sum of signed arrows has no way to say "and". This part states that conjunction directly.</p>
+
+<div class="decl"><span class="kind def">def</span><h3>hoursBelowBreakeven</h3>
+<pre>noncomputable def hoursBelowBreakeven (price : T → ℝ) (b : ℝ) : ℕ :=
+  (Finset.univ.filter (fun t => price t &lt; b)).card</pre>
+<p>Given a price for every hour <code>t</code> of a finite period <code>T</code>, this counts the hours priced below the breakeven <code>b</code>. It is the gate-1 quantity, the same "share of hours below €54" figure the Grinden page computes per bidding zone. It is <code>noncomputable</code> only because comparing real numbers is not decidable by computation.</p></div>
+
+<div class="decl"><span class="kind thm">theorem</span><h3>hoursBelowBreakeven_mono</h3>
+<pre>theorem hoursBelowBreakeven_mono (price : T → ℝ) :
+    Monotone (hoursBelowBreakeven price)</pre>
+<p>A higher breakeven never gives fewer qualifying hours. Every hour priced below <code>b₁</code> is also below any <code>b₂ ≥ b₁</code>, so the set only grows (<code>Finset.card_le_card</code>). Every policy result below rests on this lemma.</p></div>
+
+<div class="decl"><span class="kind def">structure</span><h3>Policy</h3>
+<pre>structure Policy where
+  tax    : ℝ   -- electricity tax + network tariff, €/MWh
+  carbon : ℝ   -- carbon price, €/t</pre>
+<p>The two policy levers on gate 1: the one Finland pulled (tax) and the one the EU sets (carbon).</p></div>
+
+<div class="decl"><span class="kind def">def</span><h3>breakeven</h3>
+<pre>def breakeven (g e : ℝ) (p : Policy) : ℝ := g + e * p.carbon - p.tax</pre>
+<p>The spot price below which an electric boiler beats a gas boiler. <code>g</code> is the gas cost per MWh of heat and <code>e</code> the emissions per MWh of heat. The electricity tax comes straight off it. This is a linear simplification that ignores efficiency differences and network-fee structure. The theorems only use its direction: down with tax, up with carbon.</p></div>
+
+<div class="decl"><span class="kind def">def</span><h3>flexBuilt</h3>
+<pre>def flexBuilt (price : T → ℝ) (θ : ℕ) (connected : Prop) (g e : ℝ) (p : Policy) : Prop :=
+  θ ≤ hoursBelowBreakeven price (breakeven g e p) ∧ connected</pre>
+<p>The model's definition of when flexible load gets built: at least <code>θ</code> cheap hours (gate 1) <i>and</i> a granted grid connection (gate 2). <code>connected</code> is a bare proposition. The file models the queue's outcome, not its mechanics.</p></div>
+
+<div class="decl"><span class="kind thm">theorem</span><h3>gate2_blocks</h3>
+<pre>theorem gate2_blocks (price : T → ℝ) (θ : ℕ) {connected : Prop} (hc : ¬connected)
+    (g e : ℝ) (p : Policy) : ¬flexBuilt price θ connected g e p :=
+  fun h => hc h.2</pre>
+<p><b>The page's main claim.</b> If gate 2 is closed, nothing is built, for every price series, every policy and every threshold. The proof is a single line, because the claim follows from the definition. That is also what the formalization shows: once the model is stated as a conjunction, the Power2Earth conclusion follows without any further argument. Whether the conjunction is the right model is the empirical question.</p></div>
+
+<div class="decl"><span class="kind thm">theorem</span><h3>gate1_policy_mono</h3>
+<pre>theorem gate1_policy_mono (price : T → ℝ) (θ : ℕ) {connected : Prop}
+    {g e : ℝ} (he : 0 ≤ e) {p p' : Policy}
+    (htax : p'.tax ≤ p.tax) (hco2 : p.carbon ≤ p'.carbon) :
+    flexBuilt price θ connected g e p → flexBuilt price θ connected g e p'</pre>
+<p>Lowering the tax or raising the carbon price can never close a gate that was open. Both changes raise the breakeven, and by <code>hoursBelowBreakeven_mono</code> a higher breakeven only adds hours. Gate 2 passes through unchanged. Together with <code>gate2_blocks</code>, this says gate-1 policy helps exactly when gate 2 is open, and is harmless otherwise.</p></div>
+
+<div class="decl"><span class="kind thm">theorem</span><h3>glut_opens_gate1</h3>
+<pre>theorem glut_opens_gate1 {price price' : T → ℝ} (hp : ∀ t, price' t ≤ price t)
+    (b : ℝ) : hoursBelowBreakeven price b ≤ hoursBelowBreakeven price' b</pre>
+<p>The <code>glut → hoursBelow</code> arrow, proved instead of drawn. If every hourly price falls, the count of hours below any fixed breakeven cannot fall. This is the formal reason SE1 and SE2 sit so comfortably on gate 1.</p></div>
+
+<h2>3 &#183; Cannibalization</h2>
+<p class="lead">The <code>glut → capture</code> arrow in B1 carries the whole cannibalization claim. This part derives the arrow from one market assumption, the merit order. It also proves that the arrow holds for the capture price in euros and not for the capture rate.</p>
+
+<div class="decl"><span class="kind def">def</span><h3>capturePrice</h3>
+<pre>noncomputable def capturePrice (D w : T → ℝ) (p : ℝ → ℝ) (c : ℝ) : ℝ :=
+  (∑ t, w t * p (D t - c * w t)) / ∑ t, w t</pre>
+<p>The volume-weighted price a weather-dependent fleet earns. <code>D t</code> is demand in hour <code>t</code>, <code>w t</code> the output profile per unit of capacity, and <code>c</code> the installed capacity. The hourly price is <code>p</code> applied to residual load, <code>D t − c·w t</code>. The weights are <code>c·w t</code>, but <code>c</code> cancels between numerator and denominator, which is why it appears only inside <code>p</code>.</p></div>
+
+<div class="decl"><span class="kind def">def</span><h3>basePrice</h3>
+<pre>noncomputable def basePrice (D w : T → ℝ) (p : ℝ → ℝ) (c : ℝ) : ℝ :=
+  (∑ t, p (D t - c * w t)) / Fintype.card T</pre>
+<p>The time-weighted average price over the same hours. This is the baseload price that the capture rate is measured against, and the same definition as <code>baspris</code> in <code>mart_capture</code> in transform.sql. Note that it depends on <code>c</code> too: added wind lowers the average as well.</p></div>
+
+<div class="decl"><span class="kind def">def</span><h3>captureRate</h3>
+<pre>noncomputable def captureRate (D w : T → ℝ) (p : ℝ → ℝ) (c : ℝ) : ℝ :=
+  capturePrice D w p c / basePrice D w p c</pre>
+<p>Capture price over base price. This is the figure the Elmix capture chart plots.</p></div>
+
+<div class="decl"><span class="kind thm">theorem</span><h3>capturePrice_antitone</h3>
+<pre>theorem capturePrice_antitone (D w : T → ℝ) {p : ℝ → ℝ} (hp : Monotone p)
+    (hw : ∀ t, 0 ≤ w t) : Antitone (capturePrice D w p) := by
+  intro c₁ c₂ hc
+  unfold capturePrice
+  apply div_le_div_of_nonneg_right _ (Finset.sum_nonneg fun t _ => hw t)
+  apply Finset.sum_le_sum
+  intro t _
+  apply mul_le_mul_of_nonneg_left _ (hw t)
+  apply hp
+  nlinarith [mul_le_mul_of_nonneg_right hc (hw t)]</pre>
+<p><b>The cannibalization theorem.</b> It has two assumptions: the price rises with residual load (<code>Monotone p</code>, the merit order) and output is never negative. Under them, more capacity never raises the capture price. The proof works term by term. More capacity means less residual load in every hour, so a lower or equal price in every hour, and a weighted average of lower prices is lower. Nothing is assumed about the number of hours, the shape of the profile or the shape of <code>p</code> beyond monotonicity.</p></div>
+
+<div class="decl"><span class="kind neg">theorem</span><h3>captureRate_not_antitone</h3>
+<pre>theorem captureRate_not_antitone :
+    ¬Antitone (captureRate ![1, 3] ![1, 2] (fun x : ℝ => max x 0))</pre>
+<p><b>The limit of the theorem above.</b> Take two hours with demand (1, 3), profile (1, 2) and price equal to residual load floored at zero. At <code>c = 0</code> the capture price is 7/3 and the base price 2, a rate of 7/6. At <code>c = 1</code> the capture price is 2/3 and the base price 1/2, a rate of 4/3. The capture price has fallen to under a third, yet the rate has risen, because the base price fell even faster. The counterexample was found by brute-force search and is checked by <code>simp</code> and <code>norm_num</code>.</p>
+<p>This is why the 2026 rebound in Swedish wind capture rates does not contradict cannibalization. The rate can move either way. The euro price is what the theorem pins down.</p></div>
+
+<div class="decl"><span class="kind thm">example</span><h3>(capture price falls in the same example)</h3>
+<pre>example : capturePrice ![1, 3] ![1, 2] (fun x : ℝ => max x 0) 1
+    &lt; capturePrice ![1, 3] ![1, 2] (fun x : ℝ => max x 0) 0</pre>
+<p>A sanity check that the counterexample is not degenerate. In the same two hours the capture price strictly falls, 7/3 to 2/3, as <code>capturePrice_antitone</code> requires. The rate rises while the price falls.</p></div>
+
+<h2>What is not formalized</h2>
+<div class="notes">
+ <div class="note"><h3>Edge signs</h3><p>The twenty signs are copied from the drawing, not derived. Only <code>glut → capture</code> and <code>glut → hoursBelow</code> are proved from a deeper assumption. The others, such as "data centres lengthen the queue" or "GDP funds flexibility", are inputs to the model.</p></div>
+ <div class="note"><h3>Magnitudes and time</h3><p>A signed graph says nothing about strength or delay. That B2 can outrun B1, or that Finnish boilers took about two years to respond to the tax change, would need a dynamic model with rates. That is the natural next step and is not attempted here.</p></div>
+ <div class="note"><h3>Gate 2 mechanics</h3><p><code>connected</code> is a bare proposition. The queue, the maturity rule and the data-centre competition from Change 3 and Change 5 are drawn in the diagram but not modelled beyond their edge signs.</p></div>
+ <div class="note"><h3>Investment response</h3><p>The theorems stop at the capture price. That falling capture prices are what actually slows investment, rather than interest rates or permitting, is an empirical question the file does not touch.</p></div>
+</div>
+
+<p class="src">Source: <a href="https://github.com/oluies/elmix/blob/main/lean/Elmix/Gate.lean">lean/Elmix/Gate.lean</a>. Built against <a href="https://github.com/leanprover-community/mathlib4">Mathlib</a> v4.36.0 on Lean 4.36.0. Diagram edges read from <a href="gate.html">Grinden (v5)</a>.</p>
+</div>
+<script data-goatcounter="https://oluies.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</body>
+</html>
