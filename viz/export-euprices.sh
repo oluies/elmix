@@ -8,6 +8,16 @@
 # paus mellan zoner + exponentiell backoff. Icke-fatal per zon: saknas data
 # hoppas zonen (null) utan att fälla bygget.
 #
+# Men icke-fatal per zon får inte bli "skriv vad som helst": 2026-12-17 låg
+# Energy-Charts nere (timeout/502/503 på alla 38 zoner) och skriptet skrev en
+# tom euprices-data.js som publicerades. Därför två spärrar:
+#  - Kretsbrytare: efter EUPRICES_MAX_FAIL_I_RAD misslyckade zoner i rad ges
+#    resten upp. Annars väntar varje zon ut hela backoffen - den körningen
+#    drog ut byggsteget från ~13 till 107 min, nära GitHubs 6-timmarstak.
+#  - Golv: ger färre än EUPRICES_MIN_ZONER zoner data skrivs OUT inte alls och
+#    skriptet exitar 1. publish-pages.sh faller då tillbaka på den publicerade
+#    docs/data/euprices-data.js - hellre gårdagens priser än en tom sida.
+#
 # Körs från projektroten: ./viz/export-euprices.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -17,6 +27,9 @@ END="${EUPRICES_END:-$(date -u +%Y-%m-%d)}"
 OUT="viz/data/euprices-data.js"
 TMP="$(mktemp -d)"
 GAP="${EUPRICES_GAP:-4}"      # sekunder mellan zoner
+WAIT0="${EUPRICES_WAIT:-6}"   # första backoff-pausen, dubblas per försök
+MAX_FAIL="${EUPRICES_MAX_FAIL_I_RAD:-5}"
+MIN_ZONER="${EUPRICES_MIN_ZONER:-19}"   # av 38 - hälften
 SHARE="viz/data/raw-se-prices"   # delas med export-bess.sh
 mkdir -p viz/data
 
@@ -63,10 +76,10 @@ IT-Calabria|IT-Cala|Italien|IT|0
 '
 
 fetch_zone() {  # $1=bzn -> skriver $TMP/$1.json, returnerar 0 om unix_seconds finns
-  local bzn="$1" try wait=6
+  local bzn="$1" try wait="$WAIT0"
   for try in 1 2 3 4; do
     local code
-    code=$(curl -s -o "$TMP/$bzn.json" -w '%{http_code}' \
+    code=$(curl -s --max-time 120 -o "$TMP/$bzn.json" -w '%{http_code}' \
       "https://api.energy-charts.info/price?bzn=$bzn&start=$START&end=$END")
     if [ "$code" = "200" ] && grep -q unix_seconds "$TMP/$bzn.json"; then return 0; fi
     echo "  $bzn: http $code (försök $try) – väntar ${wait}s" >&2
@@ -77,9 +90,15 @@ fetch_zone() {  # $1=bzn -> skriver $TMP/$1.json, returnerar 0 om unix_seconds f
 
 echo "Hämtar EU+Norge-priser $START..$END (Energy-Charts)..." >&2
 : > "$TMP/zones.jsonl"
+fel_i_rad=0
 while IFS='|' read -r bzn label land cc se; do
   [ -z "$bzn" ] && continue
+  if [ "$fel_i_rad" -ge "$MAX_FAIL" ]; then
+    echo "  $MAX_FAIL zoner i rad utan data - Energy-Charts verkar nere, ger upp resten" >&2
+    break
+  fi
   if fetch_zone "$bzn"; then
+    fel_i_rad=0
     # Spara SE-zonernas och DE-LU:s rådata åt export-bess.sh, som annars hämtar exakt samma
     # fyra zoner från samma rate-limitade endpoint i samma publiceringskörning.
     # Katalogen ligger under viz/data/ och är därmed gitignorerad.
@@ -94,10 +113,18 @@ while IFS='|' read -r bzn label land cc se; do
       && echo "  $bzn ok" >&2 || echo "  $bzn: aggregering misslyckades" >&2
   else
     echo "  $bzn: ingen data (hoppas)" >&2
+    fel_i_rad=$((fel_i_rad + 1))
   fi
   perl -e "select(undef,undef,undef,$GAP)"
 done <<< "$ZONES"
 
+antal="$(wc -l < "$TMP/zones.jsonl" | tr -d ' ')"
+if [ "$antal" -lt "$MIN_ZONER" ]; then
+  echo "FEL: bara $antal zoner med data (golv $MIN_ZONER) - skriver inte $OUT" >&2
+  rm -rf "$TMP"
+  exit 1
+fi
+
 UPDATED="$(date -u +%Y-%m-%d)" python3 viz/euprices_build.py "$TMP/zones.jsonl" "$OUT" \
-  && echo "Skrev $OUT ($(wc -c < "$OUT") byte)" >&2
+  && echo "Skrev $OUT ($(wc -c < "$OUT") byte, $antal zoner)" >&2
 rm -rf "$TMP"
