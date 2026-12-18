@@ -70,6 +70,10 @@ jobs:
       # att kosta timmar. Testas därför på samma sätt som vakterna ovan.
       - name: Test av backfillen
         run: ./viz/bootstrap-backfill.test.sh
+      # EU-prisexportens golv och kretsbrytare. 2026-12-17 publicerades en tom
+      # euprices-data.js när Energy-Charts låg nere - samma slags sista spärr.
+      - name: Test av EU-prisspärren
+        run: ./viz/export-euprices.test.sh
 
   lint:
     name: Scalafmt
