@@ -366,7 +366,8 @@
   }
 
   // ---------------------------------------------------------- nivåbrott
-  // Ett diagram per elområde: dygnsmedel (tunn), segmentens medelnivå (trappa)
+  // Ett diagram i full bredd per elområde plus Tyskland, under varandra med
+  // gemensam tidsaxel (zoom och tooltip är kopplade): dygnsmedel (tunn), segmentens medelnivå (trappa)
   // och ett streck där nivån bryts. Beräknas i viz/granser-brott.sql.
   let cpTyp = 'm'
   const cpCharts = {}
@@ -376,30 +377,32 @@
     const B = G.brott || []
     $('cp').hidden = !B.length
     if (!B.length) return
-    $('cp-title').textContent = t('Nivåbrott i vindproduktionen per elområde', 'Changepoints in wind output by bidding zone')
+    $('cp-title').textContent = t('Nivåbrott i vindproduktionen: elområdena och Tyskland', 'Changepoints in wind output: Swedish zones and Germany')
     $('cp-lead').textContent = t(
-      'Dagar då vindkraftens medelnivå skiftar och sedan ligger kvar i minst fyra veckor. "Uppmätt" fångar även skiften mellan vinter och sommar. "Säsongsjusterad" drar bort det normala årsmönstret, så att det som återstår är mer varaktiga förändringar.',
-      'Days when the mean level of wind output shifts and then holds for at least four weeks. "Measured" also picks up shifts between winter and summer. "Seasonally adjusted" removes the usual yearly pattern, leaving longer-lasting changes.')
+      'Dagar då vindkraftens medelnivå skiftar och sedan ligger kvar i minst fyra veckor. "Uppmätt" fångar även skiften mellan vinter och sommar. "Säsongsjusterad" drar bort det normala årsmönstret, så att det som återstår är mer varaktiga förändringar. Dra i reglaget under ett diagram för att zooma alla.',
+      'Days when the mean level of wind output shifts and then holds for at least four weeks. "Measured" also picks up shifts between winter and summer. "Seasonally adjusted" removes the usual yearly pattern, leaving longer-lasting changes. Drag the slider below any chart to zoom all of them.')
     $('cp-typ-legend').textContent = t('Serie', 'Series')
     knappar('cp-typ', [['m', t('Uppmätt', 'Measured')], ['j', t('Säsongsjusterad', 'Seasonally adjusted')]], cpTyp,
       () => true, v => { cpTyp = v; renderCp() })
     $('cp-foot').innerHTML = t(
-      'Dygnsmedel i MW ur ENTSO-E:s timproduktion, land- och havsbaserad vind. Skalan skiljer sig mellan elområdena. Brotten är beräknade i DuckDB med <a href="https://duckdb.org/community_extensions/extensions/cpt">cpt</a> (PELT, skift i medelvärdet), med ett straff som tar hänsyn till att blåsiga dygn kommer i följd. Datumen är ungefärliga, svagare brott kan försvinna med ett något strängare straff, och metoden säger inte varför nivån ändrades: utbyggnad, väder, nedreglering och ändrad rapportering ser likadana ut. Med bara några års data är säsongsmönstret osäkert. Säsongsjusterade dygn kan bli negativa.',
-      'Daily means in MW from ENTSO-E hourly output, onshore and offshore wind. The scale differs between zones. Changepoints are computed in DuckDB with <a href="https://duckdb.org/community_extensions/extensions/cpt">cpt</a> (PELT, shift in mean), using a penalty that accounts for windy days coming in runs. Dates are approximate, weaker changepoints can disappear under a slightly stricter penalty, and the method does not say why the level changed: build-out, weather, curtailment and reporting changes all look alike. With only a few years of data the seasonal pattern is uncertain. Seasonally adjusted days can be negative.')
+      'Dygnsmedel i MW, land- och havsbaserad vind. Elområdena: ENTSO-E. Tyskland: <a href="https://www.energy-charts.info/">Energy-Charts</a> (SMARD, CC BY 4.0). Skalan skiljer sig mellan diagrammen. Brotten är beräknade i DuckDB med <a href="https://duckdb.org/community_extensions/extensions/cpt">cpt</a> (PELT, skift i medelvärdet), med ett straff som tar hänsyn till att blåsiga dygn kommer i följd. Datumen är ungefärliga, svagare brott kan försvinna med ett något strängare straff, och metoden säger inte varför nivån ändrades: utbyggnad, väder, nedreglering och ändrad rapportering ser likadana ut. Med bara några års data är säsongsmönstret osäkert. Säsongsjusterade dygn kan bli negativa.',
+      'Daily means in MW, onshore and offshore wind. Swedish zones: ENTSO-E. Germany: <a href="https://www.energy-charts.info/">Energy-Charts</a> (SMARD, CC BY 4.0). The scale differs between charts. Changepoints are computed in DuckDB with <a href="https://duckdb.org/community_extensions/extensions/cpt">cpt</a> (PELT, shift in mean), using a penalty that accounts for windy days coming in runs. Dates are approximate, weaker changepoints can disappear under a slightly stricter penalty, and the method does not say why the level changed: build-out, weather, curtailment and reporting changes all look alike. With only a few years of data the seasonal pattern is uncertain. Seasonally adjusted days can be negative.')
 
     B.forEach(r => {
       const id = `cp-${r.z}`
+      const namn = r.z === 'DE' ? t('Tyskland', 'Germany') : zname(r.z)
       if (!$(id)) {
         $('cp-charts').insertAdjacentHTML('beforeend',
-          `<div class="zone"><h3>${zname(r.z)}</h3><div id="${id}" class="chart" role="img" style="height: 280px"></div><p class="foot" id="${id}-text"></p></div>`)
+          `<div class="zone"><h3 id="${id}-namn"></h3><div id="${id}" class="chart" role="img" style="height: 460px"></div><p class="foot" id="${id}-text"></p></div>`)
       }
       const seg = r['seg_' + cpTyp]
       const skift = seg.slice(1).map((s, i) => ({ dag: s.fr, fran: seg[i].mw, till: s.mw }))
       const text = skift.length
         ? skift.map(s => `${s.dag}: ${nf(s.fran, 0)} → ${nf(s.till, 0)} MW`).join(' · ')
         : t(`Inget brott, medelnivå ${nf(seg[0].mw, 0)} MW.`, `No changepoint, mean level ${nf(seg[0].mw, 0)} MW.`)
+      $(id + '-namn').textContent = namn
       $(id + '-text').textContent = text
-      $(id).setAttribute('aria-label', `${zname(r.z)}. ${text}`)
+      $(id).setAttribute('aria-label', `${namn}. ${text}`)
       if (!window.echarts) return
 
       const ms = d => Date.parse(d + 'T00:00:00Z')
@@ -408,10 +411,15 @@
       const dagar = r.doff.map(o => CP_START + o * DAG_MS)
       const dygn = t('Dygnsmedel', 'Daily mean'), nivaNamn = t('Nivå', 'Level')
       const ch = cpCharts[r.z] = cpCharts[r.z] || echarts.init($(id))
+      ch.group = 'cp'
+      // Behåll zoomen vid byte av serie eller språk. Bara reglage, ingen
+      // zoom med hjulet: det skulle fånga sidans rullning.
+      const dz = ch.getOption()?.dataZoom?.[0]
       ch.setOption({
         useUTC: true,
         animation: false,
-        grid: { left: 54, right: 18, top: 52, bottom: 28 },
+        grid: { left: 64, right: 24, top: 56, bottom: 76 },
+        dataZoom: [{ type: 'slider', bottom: 18, height: 22, ...(dz ? { start: dz.start, end: dz.end } : {}) }],
         legend: { top: 4, data: [dygn, nivaNamn] },
         tooltip: {
           trigger: 'axis',
@@ -426,11 +434,12 @@
           { name: nivaNamn, type: 'line', step: 'end', data: dagar.map(d => [d, niva(d)]), showSymbol: false,
             lineStyle: { width: 2.5, color: '#1f1f1d' }, itemStyle: { color: '#1f1f1d' },
             markLine: { silent: true, symbol: 'none', lineStyle: { type: 'dashed', color: '#2a78d6', width: 1.5 },
-              label: { formatter: p => fmtDag(p.value), color: '#2a78d6', fontSize: 11 },
-              data: skift.map(s => ({ xAxis: ms(s.dag) })) } }
+              label: { formatter: p => p.name, color: '#2a78d6', fontSize: 11 },
+              data: skift.map(s => ({ name: s.dag, xAxis: ms(s.dag) })) } }
         ]
       }, true)
     })
+    if (window.echarts) echarts.connect('cp')
   }
 
   // ---------------------------------------------------------- språk
