@@ -50,6 +50,66 @@
     rows.map((r, i) => `<tr${cls[i] ? ` class="${cls[i]}"` : ''}>` + r.map(c => `<td>${c}</td>`).join('') + '</tr>').join('') +
     '</tbody></table>'
 
+  // ---------------------------------------------------------- spara som bild
+  // Knapp under varje diagram som laddar ner det som PNG med rubrik och källa.
+  // ECharts egen saveAsImage duger inte: den slår ihop alla diagram i en
+  // kopplad grupp (nivåbrotten) till en enda bild och saknar rubrik.
+  function sparaKnapp (id, diagram, rubrik, kalla, fil) {
+    let b = $(id + '-spara')
+    if (!b) {
+      b = document.createElement('button')
+      b.id = id + '-spara'; b.type = 'button'; b.className = 'spara'
+      $(id).insertAdjacentElement('afterend', b)
+    }
+    b.textContent = t('Spara som bild', 'Save as image')
+    b.setAttribute('aria-label', `${b.textContent}: ${rubrik}`)
+    b.onclick = () => sparaBild(diagram, rubrik, kalla, fil)
+  }
+
+  function sparaBild (diagram, rubrik, kalla, fil) {
+    const SKALA = 2, KANT = 20
+    const b = diagram.getWidth()
+    // Zoomreglaget tas bort ur bilden, och dess tomma remsa kapas.
+    const h = diagram.getHeight() - (diagram.getOption().dataZoom?.length ? 44 : 0)
+    const img = new Image()
+    img.onload = () => {
+      const c = document.createElement('canvas'), g = c.getContext('2d')
+      const typsnitt = (px, vikt = '') => `${vikt} ${px}px -apple-system, system-ui, sans-serif`
+      const bredd = b + 2 * KANT
+      // Bryter texten på ordgränser så att den ryms även på smala skärmar.
+      const bryt = (text, font) => {
+        g.font = font
+        return text.split(' ').reduce((rader, ord) => {
+          const ny = rader[rader.length - 1] + ' ' + ord
+          if (g.measureText(ny).width <= b) rader[rader.length - 1] = ny.trim()
+          else rader.push(ord)
+          return rader
+        }, [''])
+      }
+      const fr = typsnitt(20, '600'), fk = typsnitt(12)
+      const rr = bryt(rubrik, fr), kr = bryt(kalla, fk)
+      const topp = KANT + rr.length * 26 + 8
+      c.width = bredd * SKALA
+      c.height = (topp + h + 10 + kr.length * 17 + KANT) * SKALA
+      g.scale(SKALA, SKALA)
+      g.fillStyle = '#fff'; g.fillRect(0, 0, bredd, c.height / SKALA)
+      g.textBaseline = 'top'
+      g.fillStyle = '#222'; g.font = fr
+      rr.forEach((r, i) => g.fillText(r, KANT, KANT + i * 26))
+      g.drawImage(img, 0, 0, b * SKALA, h * SKALA, KANT, topp, b, h)
+      g.fillStyle = '#777'; g.font = fk
+      kr.forEach((r, i) => g.fillText(r, KANT, topp + h + 10 + i * 17))
+      c.toBlob(blob => {
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(blob); a.download = `elmix-${fil}.png`
+        a.click()
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+      }, 'image/png')
+    }
+    img.src = diagram.getDataURL({ type: 'png', pixelRatio: SKALA, backgroundColor: '#fff', excludeComponents: ['dataZoom'] })
+  }
+  const KALLA = 'Data: ENTSO-E · oluies.github.io/elmix'
+
   // ---------------------------------------------------------- rendering
   let chart = null
   // arsbyte: årsväljaren påverkar inte dygnsdiagrammet, så det ritas inte om.
@@ -114,6 +174,7 @@
       `Transit: el som kommer in från ett land och går vidare till ett annat räknas både som inkommande och utgående och tar ut sig själv i nettot. Högst ${nf(sIn)} TWh (allt inkommande) kan vara transit; nettoutflödet är svenskt överskott.`,
       `Transit: power entering from one country and leaving to another counts as both incoming and outgoing and cancels in the net. At most ${nf(sIn)} TWh (all incoming) can be transit; the net outflow is Swedish surplus.`)
     if (!harFloden) $('se-title').textContent += t(' – inga flöden i datan', ' – no flows in the data')
+    if ($('se-chart-spara')) $('se-chart-spara').hidden = !harFloden
     if (window.echarts && harFloden) {
       chart = chart || echarts.init($('se-chart'))
       const names = cs.map(([k]) => k).reverse()
@@ -131,6 +192,7 @@
             itemStyle: { borderRadius: [4, 0, 0, 4] }, data: cs.map(([, v]) => -(+v.in.toFixed(2))).reverse() }
         ]
       }, true)
+      sparaKnapp('se-chart', chart, $('se-title').textContent, KALLA, `handel-${year}`)
       $('se-chart').setAttribute('aria-label', t('Utgående och inkommande flöden per grannland', 'Outgoing and incoming flows by neighbour'))
     }
 
@@ -249,6 +311,7 @@
         yAxis: { type: 'value', name: 'GWh', axisLabel: { formatter: v => nf(Math.abs(v), 0) } },
         series
       }, true)
+      sparaKnapp('tm-chart', tmChart, `${$('tm-title').textContent}, ${tmZon === 'SE' ? t('Sverige', 'Sweden') : zname(tmZon)}`, KALLA, `handel-manad-${zname(tmZon).toLowerCase()}`)
       $('tm-chart').setAttribute('aria-label', t(`Utgående och inkommande flöden per månad, ${tmZon === 'SE' ? 'Sverige' : zname(tmZon)}`,
         `Outgoing and incoming flows by month, ${tmZon === 'SE' ? 'Sweden' : zname(tmZon)}`))
     }
@@ -351,6 +414,8 @@
             lineStyle: { width: 2.5, color: farg }, itemStyle: { color: farg } }
         ]
       }, true)
+      sparaKnapp('cf-chart', cfChart, `${t(SLAG[cfSlag][0], SLAG[cfSlag][1])}, ${zname(cfZone)}: ${t('utfall mot installerad effekt', 'output against installed capacity')}`,
+        KALLA, `utfall-${cfSlag === 'v' ? 'vind' : 'karnkraft'}-${zname(cfZone).toLowerCase()}`)
       $('cf-chart').setAttribute('aria-label', t(`${SLAG[cfSlag][0]} i ${zname(cfZone)}: utfall i procent av installerad effekt`,
         `${SLAG[cfSlag][1]} in ${zname(cfZone)}: output as a percentage of installed capacity`))
     }
@@ -438,6 +503,11 @@
               data: skift.map(s => ({ name: s.dag, xAxis: ms(s.dag) })) } }
         ]
       }, true)
+      const serie = cpTyp === 'j' ? t('säsongsjusterad', 'seasonally adjusted') : t('uppmätt', 'measured')
+      sparaKnapp(id, ch, `${t('Vindkraft', 'Wind power')}, ${namn} (${serie})`,
+        `${text.replace(/\.$/, '')} · ${t('Nivåbrott', 'Changepoints')}: DuckDB cpt (PELT) · ` + (r.z === 'DE'
+          ? 'Data: Energy-Charts (SMARD, CC BY 4.0) · oluies.github.io/elmix' : KALLA),
+        `nivabrott-${zname(r.z).toLowerCase()}-${cpTyp === 'j' ? 'sasongsjusterad' : 'uppmatt'}`)
     })
     if (window.echarts) echarts.connect('cp')
   }
