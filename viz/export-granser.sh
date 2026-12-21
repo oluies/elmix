@@ -14,7 +14,8 @@
 #          effekten bakom.
 #   brott: nivåbrott i vindens dygnsmedel per zon (viz/granser-brott.sql).
 #          Kräver DuckDB-tillägget cpt; saknas det blir listan tom och sidan
-#          döljer avsnittet.
+#          döljer avsnittet. Tyskland (z = DE) kommer från Energy-Charts
+#          (viz/vind_de_build.py) och utelämnas om hämtningen fallerar.
 #
 # Installerad effekt: ENTSO-E A68 (data/raw/capacity, Wind Onshore+Offshore)
 # eller årets 99,9-percentil av timeffekten avrundad uppåt till närmaste 100 MW,
@@ -193,6 +194,10 @@ SQL
 # Nivåbrotten körs i en egen session: cpt är ett community-tillägg som laddas
 # ner, och ett nätfel där får inte stoppa resten av sidan.
 . viz/retry.sh
+python3 viz/vind_de_build.py viz/data/vind-de.csv docs/data/granser-data.js || {
+  echo "VARNING: tysk vinddata saknas – nivåbrotten visas utan Tyskland" >&2
+  echo 'dag,mw' > viz/data/vind-de.csv
+}
 brott() {
   duckdb -bail -readonly elmix.duckdb <<SQL
 LOAD icu;
@@ -206,9 +211,12 @@ WITH h AS (
 )
 -- Bara (nästan) hela dygn, som i daily ovan.
 SELECT zone, CAST(ts_h AS DATE) AS dag, avg(mw) AS mw
-FROM h GROUP BY ALL HAVING count(*) >= 23;
+FROM h GROUP BY ALL HAVING count(*) >= 23
+UNION ALL
+SELECT 'DE', dag, mw FROM read_csv('viz/data/vind-de.csv', header = true,
+                                   columns = {'dag': 'DATE', 'mw': 'DOUBLE'});
 .read viz/granser-brott.sql
-COPY (SELECT * FROM brott ORDER BY z) TO 'viz/data/granser-brott.json' (FORMAT json, ARRAY true);
+COPY (SELECT * FROM brott ORDER BY z = 'DE', z) TO 'viz/data/granser-brott.json' (FORMAT json, ARRAY true);
 SQL
 }
 retry brott || {
