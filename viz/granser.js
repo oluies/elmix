@@ -178,7 +178,7 @@
       'Installed capacity from ENTSO-E (A68, onshore and offshore wind), or the 99.9th percentile of hourly output rounded up to 100 MW if that is higher.' +
         (wy.some(r => r.cap_src === 'p999') ? ' * A68 is missing for the year; capacity is estimated from output, which slightly understates it and so overstates output in percent.' : '') +
         (wy.some(r => r.cap_src === 'p999>A68') ? ' ** A68 is lower than what the zone actually produced and probably lags the build-out; the estimate is used instead.' : '') + ' Times are Swedish local time.')
-    if (!arsbyte) { renderCf(); renderTm() }
+    if (!arsbyte) { renderCf(); renderTm(); renderCp() }
   }
 
   // ---------------------------------------------------------- handel per månad
@@ -365,6 +365,74 @@
       'Capacity is an annual value (ENTSO-E A68, or the 99.9th percentile of hourly output if higher), so build-out during the year is not reflected in the denominator.')
   }
 
+  // ---------------------------------------------------------- nivåbrott
+  // Ett diagram per elområde: dygnsmedel (tunn), segmentens medelnivå (trappa)
+  // och ett streck där nivån bryts. Beräknas i viz/granser-brott.sql.
+  let cpTyp = 'm'
+  const cpCharts = {}
+  const DAG_MS = 864e5, CP_START = Date.UTC(2024, 0, 1)
+
+  function renderCp () {
+    const B = G.brott || []
+    $('cp').hidden = !B.length
+    if (!B.length) return
+    $('cp-title').textContent = t('Nivåbrott i vindproduktionen per elområde', 'Changepoints in wind output by bidding zone')
+    $('cp-lead').textContent = t(
+      'Dagar då vindkraftens medelnivå skiftar och sedan ligger kvar i minst fyra veckor. "Uppmätt" fångar även skiften mellan vinter och sommar. "Säsongsjusterad" drar bort det normala årsmönstret, så att det som återstår är mer varaktiga förändringar.',
+      'Days when the mean level of wind output shifts and then holds for at least four weeks. "Measured" also picks up shifts between winter and summer. "Seasonally adjusted" removes the usual yearly pattern, leaving longer-lasting changes.')
+    $('cp-typ-legend').textContent = t('Serie', 'Series')
+    knappar('cp-typ', [['m', t('Uppmätt', 'Measured')], ['j', t('Säsongsjusterad', 'Seasonally adjusted')]], cpTyp,
+      () => true, v => { cpTyp = v; renderCp() })
+    $('cp-foot').innerHTML = t(
+      'Dygnsmedel i MW ur ENTSO-E:s timproduktion, land- och havsbaserad vind. Skalan skiljer sig mellan elområdena. Brotten är beräknade i DuckDB med <a href="https://duckdb.org/community_extensions/extensions/cpt">cpt</a> (PELT, skift i medelvärdet), med ett straff som tar hänsyn till att blåsiga dygn kommer i följd. Datumen är ungefärliga, svagare brott kan försvinna med ett något strängare straff, och metoden säger inte varför nivån ändrades: utbyggnad, väder, nedreglering och ändrad rapportering ser likadana ut. Med bara några års data är säsongsmönstret osäkert. Säsongsjusterade dygn kan bli negativa.',
+      'Daily means in MW from ENTSO-E hourly output, onshore and offshore wind. The scale differs between zones. Changepoints are computed in DuckDB with <a href="https://duckdb.org/community_extensions/extensions/cpt">cpt</a> (PELT, shift in mean), using a penalty that accounts for windy days coming in runs. Dates are approximate, weaker changepoints can disappear under a slightly stricter penalty, and the method does not say why the level changed: build-out, weather, curtailment and reporting changes all look alike. With only a few years of data the seasonal pattern is uncertain. Seasonally adjusted days can be negative.')
+
+    B.forEach(r => {
+      const id = `cp-${r.z}`
+      if (!$(id)) {
+        $('cp-charts').insertAdjacentHTML('beforeend',
+          `<div class="zone"><h3>${zname(r.z)}</h3><div id="${id}" class="chart" role="img" style="height: 280px"></div><p class="foot" id="${id}-text"></p></div>`)
+      }
+      const seg = r['seg_' + cpTyp]
+      const skift = seg.slice(1).map((s, i) => ({ dag: s.fr, fran: seg[i].mw, till: s.mw }))
+      const text = skift.length
+        ? skift.map(s => `${s.dag}: ${nf(s.fran, 0)} → ${nf(s.till, 0)} MW`).join(' · ')
+        : t(`Inget brott, medelnivå ${nf(seg[0].mw, 0)} MW.`, `No changepoint, mean level ${nf(seg[0].mw, 0)} MW.`)
+      $(id + '-text').textContent = text
+      $(id).setAttribute('aria-label', `${zname(r.z)}. ${text}`)
+      if (!window.echarts) return
+
+      const ms = d => Date.parse(d + 'T00:00:00Z')
+      const niva = d => seg.find(s => d <= ms(s.till))?.mw
+      const fmtDag = d => new Date(d).toLocaleDateString(lang === 'en' ? 'en-GB' : 'sv-SE', { timeZone: 'UTC' })
+      const dagar = r.doff.map(o => CP_START + o * DAG_MS)
+      const dygn = t('Dygnsmedel', 'Daily mean'), nivaNamn = t('Nivå', 'Level')
+      const ch = cpCharts[r.z] = cpCharts[r.z] || echarts.init($(id))
+      ch.setOption({
+        useUTC: true,
+        animation: false,
+        grid: { left: 54, right: 18, top: 52, bottom: 28 },
+        legend: { top: 4, data: [dygn, nivaNamn] },
+        tooltip: {
+          trigger: 'axis',
+          formatter: ps => fmtDag(ps[0].value[0]) + '<br>' +
+            ps.map(p => `${p.marker}${p.seriesName}: ${nf(p.value[1], 0)} MW`).join('<br>')
+        },
+        xAxis: { type: 'time' },
+        yAxis: { type: 'value', name: 'MW', axisLabel: { formatter: v => nf(v, 0) } },
+        series: [
+          { name: dygn, type: 'line', data: dagar.map((d, i) => [d, r[cpTyp][i]]), showSymbol: false,
+            lineStyle: { width: 1, color: SLAG.v[2], opacity: 0.45 }, itemStyle: { color: SLAG.v[2] } },
+          { name: nivaNamn, type: 'line', step: 'end', data: dagar.map(d => [d, niva(d)]), showSymbol: false,
+            lineStyle: { width: 2.5, color: '#1f1f1d' }, itemStyle: { color: '#1f1f1d' },
+            markLine: { silent: true, symbol: 'none', lineStyle: { type: 'dashed', color: '#2a78d6', width: 1.5 },
+              label: { formatter: p => fmtDag(p.value), color: '#2a78d6', fontSize: 11 },
+              data: skift.map(s => ({ xAxis: ms(s.dag) })) } }
+        ]
+      }, true)
+    })
+  }
+
   // ---------------------------------------------------------- språk
   const sw = $('lang-switch')
   LANGS.forEach(l => {
@@ -382,6 +450,6 @@
     sw.appendChild(b)
   })
   for (const c of sw.children) c.classList.toggle('active', c.textContent === lang.toUpperCase())
-  window.addEventListener('resize', () => { chart && chart.resize(); cfChart && cfChart.resize(); tmChart && tmChart.resize() })
+  window.addEventListener('resize', () => { chart && chart.resize(); cfChart && cfChart.resize(); tmChart && tmChart.resize(); Object.values(cpCharts).forEach(c => c.resize()) })
   render()
 })()

@@ -12,6 +12,9 @@
 #   daily: utfall per dygn i % av installerad effekt, vind och kärnkraft,
 #          per zon och år (doff = dygn sedan 1 jan, bara hela dygn). cap:
 #          effekten bakom.
+#   brott: nivåbrott i vindens dygnsmedel per zon (viz/granser-brott.sql).
+#          Kräver DuckDB-tillägget cpt; saknas det blir listan tom och sidan
+#          döljer avsnittet.
 #
 # Installerad effekt: ENTSO-E A68 (data/raw/capacity, Wind Onshore+Offshore)
 # eller årets 99,9-percentil av timeffekten avrundad uppåt till närmaste 100 MW,
@@ -187,6 +190,32 @@ COPY (
 ) TO 'viz/data/granser-cap.json' (FORMAT json, ARRAY true);
 SQL
 
+# Nivåbrotten körs i en egen session: cpt är ett community-tillägg som laddas
+# ner, och ett nätfel där får inte stoppa resten av sidan.
+. viz/retry.sh
+brott() {
+  duckdb -bail -readonly elmix.duckdb <<SQL
+LOAD icu;
+SET TimeZone = 'Europe/Stockholm';
+INSTALL cpt FROM community;
+LOAD cpt;
+CREATE TEMP TABLE vd AS
+WITH h AS (
+  SELECT zone, date_trunc('hour', ts) AS ts_h, sum(mwh) AS mw
+  FROM fct_gen WHERE kraftslag = 'Vind' AND year(ts) >= 2024 GROUP BY ALL
+)
+-- Bara (nästan) hela dygn, som i daily ovan.
+SELECT zone, CAST(ts_h AS DATE) AS dag, avg(mw) AS mw
+FROM h GROUP BY ALL HAVING count(*) >= 23;
+.read viz/granser-brott.sql
+COPY (SELECT * FROM brott ORDER BY z) TO 'viz/data/granser-brott.json' (FORMAT json, ARRAY true);
+SQL
+}
+retry brott || {
+  echo "VARNING: nivåbrotten (cpt) kunde inte beräknas – avsnittet döljs" >&2
+  echo '[]' > viz/data/granser-brott.json
+}
+
 {
   printf 'window.elmixGranser = { updated: "%s", trade: ' "$(date -u +%Y-%m-%d)"
   cat viz/data/granser-trade.json
@@ -198,6 +227,8 @@ SQL
   cat viz/data/granser-daily.json
   printf ', cap: '
   cat viz/data/granser-cap.json
+  printf ', brott: '
+  cat viz/data/granser-brott.json
   printf ' };\n'
 } > viz/data/granser-data.js
 
