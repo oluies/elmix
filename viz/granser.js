@@ -379,8 +379,8 @@
     if (!B.length) return
     $('cp-title').textContent = t('Nivåbrott i vindproduktionen: elområdena och Tyskland', 'Changepoints in wind output: Swedish zones and Germany')
     $('cp-lead').textContent = t(
-      'Dagar då vindkraftens medelnivå skiftar och sedan ligger kvar i minst fyra veckor. "Uppmätt" fångar även skiften mellan vinter och sommar. "Säsongsjusterad" drar bort det normala årsmönstret, så att det som återstår är mer varaktiga förändringar. Dra i reglaget under ett diagram för att zooma alla.',
-      'Days when the mean level of wind output shifts and then holds for at least four weeks. "Measured" also picks up shifts between winter and summer. "Seasonally adjusted" removes the usual yearly pattern, leaving longer-lasting changes. Drag the slider below any chart to zoom all of them.')
+      'Dagar då vindkraftens medelnivå skiftar och sedan ligger kvar i minst fem dagar. "Uppmätt" fångar även skiften mellan vinter och sommar. "Säsongsjusterad" drar bort det normala årsmönstret, så att det som återstår är mer varaktiga förändringar. Dra i reglaget under ett diagram för att zooma alla.',
+      'Days when the mean level of wind output shifts and then holds for at least five days. "Measured" also picks up shifts between winter and summer. "Seasonally adjusted" removes the usual yearly pattern, leaving longer-lasting changes. Drag the slider below any chart to zoom all of them.')
     $('cp-typ-legend').textContent = t('Serie', 'Series')
     knappar('cp-typ', [['m', t('Uppmätt', 'Measured')], ['j', t('Säsongsjusterad', 'Seasonally adjusted')]], cpTyp,
       () => true, v => { cpTyp = v; renderCp() })

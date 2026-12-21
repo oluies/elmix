@@ -11,7 +11,9 @@
 --     tolkas varje väderläge som ett brott. Simulerat på AR(1)-serier utan brott
 --     (phi 0,6, tre år, årsvåg) ger det falskt utslag i 2 % av de uppmätta serierna
 --     och under 1 % av de säsongsjusterade.
--- Kortaste segment är 28 dygn. MW används, inte procent av installerad effekt:
+-- Kortaste segment är 5 dygn. Straffet avgör ändå nästan allt: en topp på bara
+-- fem dygn måste avvika drygt fyra standardavvikelser för att ge utslag.
+-- MW används, inte procent av installerad effekt:
 -- effekten är ett årsvärde och skulle lägga in konstgjorda steg vid årsskiften.
 
 -- Säsongsjusterad serie: en årsharmonik per zon, anpassad med minsta kvadrat.
@@ -50,7 +52,7 @@ p AS (
 ),
 b AS (
   SELECT *, cpt_pelt(list_transform(xs, lambda v: v / sd), 'l2',
-                     2 * ln(n) * (1 + phi) / (1 - phi), 28) AS bkps
+                     2 * ln(n) * (1 + phi) / (1 - phi), 5) AS bkps
   FROM p
 )
 -- fr = första dygnet på den nya nivån, till = sista. Positionerna är 1-baserade.
