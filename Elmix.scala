@@ -204,6 +204,19 @@ def arEntsoeSvar(body: String): Boolean =
     .getOrElse(false)
 
 /**
+ * Vilket felslag ett Transient-svar raknas som. ENTSO-E:s gateway (uu-gateway-router) svarar 599
+ * connectTimeout och 527 interruptedConnection nar backend inte svarar - forst efter att ha vantat
+ * ut sin egen timeout, ca 2,5 min. Det ar en timeout i allt utom namnet och ska ha timeoutbudgeten,
+ * inte 5xx-budgeten: korningen 2026-12-22 fick 52 st 599, och med fyra forsok per anrop ganger
+ * fetch-year.sh:s fyra omkorningar vaxte hamtningen till 4-5,5 h och 2026-12-21 slog i GitHubs
+ * 6-timmarstak.
+ */
+def transientSlag(status: Int): Felslag = status match
+  case 429 => Felslag.Rate
+  case 599 | 527 => Felslag.Timeout
+  case _ => Felslag.Transient
+
+/**
  * Forsoksbudget per felslag. Timeout far farst: ett 429 eller 503 svarar direkt, medan en timeout
  * kostar hela readTimeout (180 s). viz/fetch-year.sh kor dessutom om hela fetch fyra ganger, sa
  * forsoken multipliceras - med fyra timeout-forsok blir en hangande endpoint 16 x 180 s = nastan en
@@ -313,8 +326,13 @@ def apiGet(params: Map[String, String]): Seq[scala.xml.Elem] =
             else println("  ingen data (tomt svar)")
             Right(Nil)
           case ApiSvar.Transient =>
-            val slag = if resp.statusCode == 429 then Felslag.Rate else Felslag.Transient
-            Left((s"HTTP ${resp.statusCode}: $orsak", slag, retryAfterMs(resp.headers)))
+            Left(
+              (
+                s"HTTP ${resp.statusCode}: $orsak",
+                transientSlag(resp.statusCode),
+                retryAfterMs(resp.headers)
+              )
+            )
           case ApiSvar.Permanent =>
             Left((s"HTTP ${resp.statusCode}: $orsak", Felslag.Permanent, None))
       catch
@@ -1041,6 +1059,14 @@ def runTests(): Unit =
   check(
     "transient ger upp pa sitt fjarde forsok",
     nastaForsok(Felslag.Transient, 4) == Beslut.GeUpp
+  )
+  check("transientSlag: 429 -> Rate", transientSlag(429) == Felslag.Rate)
+  check("transientSlag: 503 -> Transient", transientSlag(503) == Felslag.Transient)
+  check("transientSlag: gateway 599 -> Timeout", transientSlag(599) == Felslag.Timeout)
+  check("transientSlag: gateway 527 -> Timeout", transientSlag(527) == Felslag.Timeout)
+  check(
+    "gateway-599 ger upp pa timeoutbudgeten, inte 5xx-budgeten",
+    nastaForsok(transientSlag(599), ApiForsok(Felslag.Timeout)) == Beslut.GeUpp
   )
   check(
     "permanent ger upp direkt",
