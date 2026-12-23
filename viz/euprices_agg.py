@@ -24,6 +24,7 @@ sums = defaultdict(float)
 cnts = defaultdict(int)
 year_tot = defaultdict(float)                       # år -> sekunder med pris
 year_below = defaultdict(lambda: defaultdict(float))  # år -> tröskel -> sekunder
+month_neg = defaultdict(float)                      # månad -> sekunder med negativt pris
 
 n = len(secs)
 for i, (t, p) in enumerate(zip(secs, price)):
@@ -41,6 +42,8 @@ for i, (t, p) in enumerate(zip(secs, price)):
     ts = dt.datetime.fromtimestamp(t, dt.timezone.utc)
     sums[ts.strftime("%Y-%m")] += p
     cnts[ts.strftime("%Y-%m")] += 1
+    if p < 0:
+        month_neg[ts.strftime("%Y-%m")] += dur
     y = ts.strftime("%Y")
     year_tot[y] += dur
     for thr in THRESHOLDS:
@@ -68,6 +71,10 @@ for y, tot in year_tot.items():
         "b": {str(thr): round(year_below[y][thr] / tot * 100, 2) for thr in THRESHOLDS},
     }
 
+# Timmar med negativt pris per månad, tidsviktade som andelarna ovan (en
+# kvart räknas som en kvarts timme). Samma krav på tre dygns data som snittet.
+neg = {ym: round(month_neg[ym] / 3600, 2) for ym in months}
+
 print(json.dumps({
     "code":  os.environ["ZCODE"],
     "label": os.environ["ZLABEL"],
@@ -76,4 +83,5 @@ print(json.dumps({
     "se":    os.environ["ZSE"] == "1",
     "months": months,
     "hours": hours,
+    "neg": neg,
 }, ensure_ascii=False))
