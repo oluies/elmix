@@ -70,6 +70,10 @@ jobs:
       # att kosta timmar. Testas därför på samma sätt som vakterna ovan.
       - name: Test av backfillen
         run: ./viz/bootstrap-backfill.test.sh
+      # SE4-analysen (modell/se4-vind.html) byggs för hand, så det här är dess
+      # enda löpande kontroll: skalning, kapning, kvart till timme, sommartid.
+      - name: Test av SE4-analysen
+        run: ./viz/se4-vind.test.sh
 
   lint:
     name: Scalafmt

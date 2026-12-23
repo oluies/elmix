@@ -91,6 +91,8 @@ fi
 # Modellsektionen – fristående sidor, ingen data och inga byggberoenden.
 mkdir -p docs/modell
 cp viz/modell/*.html docs/modell/
+# Huvudbilden på se4-vind.html finns även som fil att ladda ner (render-se4-vind.py).
+cp viz/modell/se4-vind-varaktighet.svg viz/modell/se4-vind-varaktighet.png docs/modell/ 2>/dev/null || true
 # Obalanssidan är den enda modellsidan med ett bygge: Scala.js-modulen obalans
 # plus ES-modulen som bootar DuckDB-WASM, och parquetten den frågar mot.
 cp viz/out/obalans/fullLinkJS.dest/main.js docs/modell/obalans.js
