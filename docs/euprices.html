@@ -22,6 +22,9 @@
     #bars { height: 760px; }
     #heat { height: 860px; }
     #elec { height: 760px; }
+    .neg-chart { height: 300px; }
+    .neg h3 { font-size: 14px; margin: 18px 0 0; }
+    .neg .sub { margin-top: 4px; }
     .segswitch { display: inline-flex; flex-wrap: wrap; }
     .segswitch button { font: inherit; font-size: 12px; padding: 3px 10px; border: 1px solid #c9d2e0;
                         background: #fff; cursor: pointer; color: #36c; border-left: none; }
@@ -111,6 +114,12 @@
       <p class="sub" id="elec-partial" hidden></p>
     </section>
 
+    <section id="neg-section" hidden>
+      <h2 id="neg-h"></h2>
+      <p class="sub" id="neg-sub"></p>
+      <div id="neg-charts"></div>
+    </section>
+
     <div id="chart-data" class="visually-hidden"></div>
   </main>
 
@@ -120,7 +129,7 @@
     Källkod: <a href="https://github.com/oluies/elmix">github.com/oluies/elmix</a> ·
     Data <a href="https://energy-charts.info/">Energy-Charts</a> (ENTSO-E/SMARD, CC BY 4.0) · ECharts</footer>
 
-  <script src="euprices.js?v=20260718a"></script>
+  <script src="euprices.js?v=20261223a"></script>
   <script data-goatcounter="https://oluies.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 </body>
 </html>
