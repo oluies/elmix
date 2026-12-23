@@ -44,7 +44,11 @@ Allt i Elmix.scala, tre sektioner:
   lägg aldrig `;` i SQL-kommentarer).
 - Orkestrering: mainargs-@main med fetch/transform. Inkrementell:
   befintliga Parquet hoppas över. 2 s paus mellan API-anrop - ta inte
-  bort den.
+  bort den. `--inkrementell` (fetch generation/flows, fetcheu) hämtar
+  bara innevarande + föregående månad + en roterande äldre månad och
+  slår ihop dem med årets fil (mergeParquet: en månad/nyckel ersätts bara
+  om ENTSO-E returnerade data). viz/fetch-year.sh använder det för
+  innevarande år; FETCH_HELT_AR=1 ger helårshämtning.
 
 transform.sql är verifierad mot DuckDB 1.5 och delas med Python-varianten -
 rör den inte utan separat verifiering. seed_testdata.sql genererar

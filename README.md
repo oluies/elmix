@@ -37,7 +37,9 @@ export ENTSOE_API_KEY=...                                # nyckel från transpar
 
 `fetch` är inkrementell (befintliga Parquet hoppas över) och pausar 2 s
 mellan API-anrop. Alla fyra zonerna hämtas alltid; varje zon/år blir en
-egen Parquet-fil.
+egen Parquet-fil. Med `--inkrementell` hämtas bara de senaste månaderna
+(plus en roterande äldre månad) och slås ihop med årets befintliga fil -
+så sköter den dagliga uppdateringen innevarande år.
 
 `pca` läser `fct_gen` ur `elmix.duckdb` (kör `transform` först) och gör en
 PCA på den **kvartsvisa** produktionsmixen (kraftslagsandelar) per zon från

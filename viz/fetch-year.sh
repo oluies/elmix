@@ -3,8 +3,17 @@
 # inget dataset tappades på vägen. Skriver bara data/raw - rör varken marts,
 # elmix.duckdb eller docs/. Valfritt år som argument (default i år).
 #
-#   ./viz/fetch-year.sh           # hämta om innevarande år
+#   ./viz/fetch-year.sh           # innevarande år, inkrementellt
 #   ./viz/fetch-year.sh 2025      # tvinga om-hämtning av ett specifikt år
+#   FETCH_HELT_AR=1 ./viz/fetch-year.sh   # hela innevarande år, som förr
+#
+# Innevarande år hämtas inkrementellt: generation, flöden och DE/FR (de som
+# ENTSO-E bara lämnar en månad i taget) hämtas bara för innevarande och
+# föregående månad plus en roterande äldre månad, och slås ihop med årets
+# filer (se manadsplan i Elmix.scala). Att hämta om hela året varje dygn tog
+# över tre timmar i december, och 2026-12-21 slog körningen i Actions
+# sextimmarsgräns. Priser, obalans och kapacitet är ett anrop per år och
+# hämtas fortfarande om helt.
 #
 # Separerat från bygget (viz/build-reports.sh) för att stegen felar av helt
 # olika skäl: hämtningen faller på ENTSO-E:s uppetid, bygget på DuckDB. Går de
@@ -24,7 +33,22 @@ fi
 : "${ENTSOE_API_KEY:?Sätt ENTSOE_API_KEY (eller lägg den i macOS-nyckelringen som service ENTSOE_API_KEY)}"
 
 YEAR="${1:-$(date +%Y)}"
-echo "Hämtning: tvingar om-hämtning av $YEAR (tidigare år hoppas över inkrementellt)"
+# Inkrementellt bara för innevarande år: ett äldre år som anges uttryckligen
+# ska hämtas om i sin helhet, det är hela poängen med argumentet.
+INKR=0
+if [ "$YEAR" = "$(date -u +%Y)" ] && [ -z "${FETCH_HELT_AR:-}" ]; then INKR=1; fi
+# Datamängder som hämtas månadsvis och därför slås ihop i stället för att
+# hämtas om. Filerna för dem rensas inte i det inkrementella läget.
+MANADSVIS="generation flows"
+flagga() { # --inkrementell för månadsvisa datamängder i inkrementellt läge
+  [ "$INKR" = 1 ] || return 0
+  case " $MANADSVIS " in *" $1 "*) echo "--inkrementell" ;; esac
+}
+if [ "$INKR" = 1 ]; then
+  echo "Hämtning: $YEAR inkrementellt (senaste månaderna för generation/flöden/DE-FR, resten helt)"
+else
+  echo "Hämtning: tvingar om-hämtning av hela $YEAR (tidigare år hoppas över inkrementellt)"
+fi
 
 . "$(dirname "$0")/retry.sh"
 
@@ -56,21 +80,28 @@ for kind in $valfria; do
   cp data/raw/"$kind"/SE_*_"$YEAR".parquet "$backup/$kind"/ 2>/dev/null || true
 done
 
-rm -f data/raw/*/SE_*_"$YEAR".parquet
-rm -f data/raw/eu/*/*_"$YEAR".parquet
+for kind in generation prices imbalance flows capacity; do
+  [ -n "$(flagga "$kind")" ] && continue
+  rm -f data/raw/"$kind"/SE_*_"$YEAR".parquet
+done
+[ "$INKR" = 1 ] || rm -f data/raw/eu/*/*_"$YEAR".parquet
 
 # De tre datamängder bygget faktiskt står på, var för sig så felet pekar ut
 # vilken som brast i stället för att bara säga "fetch".
 for kind in generation prices imbalance; do
-  retry ./mill Elmix.scala fetch --start "$YEAR" --end "$YEAR" --data "$kind" \
+  # shellcheck disable=SC2046 # flaggan är tom eller ett ord
+  retry ./mill Elmix.scala fetch --start "$YEAR" --end "$YEAR" --data "$kind" $(flagga "$kind") \
     || { echo "FEL: fetch $kind $YEAR" >&2; exit 1; }
 done
 
 for kind in $valfria; do
-  retry ./mill Elmix.scala fetch --start "$YEAR" --end "$YEAR" --data "$kind" && continue
+  # shellcheck disable=SC2046
+  retry ./mill Elmix.scala fetch --start "$YEAR" --end "$YEAR" --data "$kind" $(flagga "$kind") && continue
   dir="data/raw/$kind"
   mkdir -p "$dir"
-  if cp "$backup/$kind"/*.parquet "$dir"/ 2>/dev/null; then
+  # -n: återställ bara det som saknas. I det inkrementella läget ligger årets
+  # filer kvar, och zoner som hann slås ihop före felet är nyare än backupen.
+  if cp -n "$backup/$kind"/*.parquet "$dir"/ 2>/dev/null; then
     echo "VARNING: $kind-hämtningen för $YEAR misslyckades - förra körningens filer återställda." >&2
   else
     echo "VARNING: $kind-hämtningen för $YEAR misslyckades och det fanns inget att återställa." >&2
@@ -105,7 +136,8 @@ if [ -n "$saknas" ]; then
 fi
 
 # DE/FR (icke-fatal – bryt inte hela hämtningen om kontinentala strular)
-retry ./mill Elmix.scala fetcheu --start "$YEAR" --end "$YEAR" || echo "VARNING: fetcheu $YEAR misslyckades – DE/FR ej uppdaterat" >&2
+# shellcheck disable=SC2046
+retry ./mill Elmix.scala fetcheu --start "$YEAR" --end "$YEAR" $([ "$INKR" = 1 ] && echo --inkrementell) || echo "VARNING: fetcheu $YEAR misslyckades – DE/FR ej uppdaterat" >&2
 
 # Regressionsvakten ovan ser bara vad som FORSVANN. Ar baslinjen redan
 # trasig sager den inget, och en steg=hamta-korning skulle da rapportera
