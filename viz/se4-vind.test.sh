@@ -53,7 +53,9 @@ COPY (
 ) TO 'data/raw/maxbex/SE_4_2025.parquet' (FORMAT parquet);
 SQL
 
-duckdb t.db < "$VIZ/se4-vind.sql" > sql.log 2>&1 || { echo "FEL: SQL:en föll"; cat sql.log; exit 1; }
+# Samma förbehandling som Elmix.scala:s runScript, som kör SQL:en i
+# ./mill Elmix.scala se4: allt efter två bindestreck på en rad tas bort.
+sed 's/--.*$//' "$VIZ/se4-vind.sql" | duckdb t.db > sql.log 2>&1 || { echo "FEL: SQL:en föll"; cat sql.log; exit 1; }
 
 fails=0
 pass() { echo "  PASS  $1"; }

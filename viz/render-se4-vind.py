@@ -3,7 +3,7 @@
 in diagram och tabeller mellan markörerna SE4:BEGIN/END. Skriver dessutom huvudbilden
 fristående som modell/se4-vind-varaktighet.svg och, om rsvg-convert finns, .png.
 
-  ./viz/export-se4-vind.sh        # SQL + det här skriptet
+  ./mill Elmix.scala se4          # SQL:en och sedan det här skriptet
 
 Den fristående SVG:n har fasta färger och svensk text: sidans SVG använder
 CSS-variabler och språkväxling, som inte följer med en bild som sparas för sig."""

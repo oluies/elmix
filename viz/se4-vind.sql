@@ -1,8 +1,9 @@
 -- se4-vind.sql
 -- SE4: kommunalt stoppad vindkraft mot 70-procentsregeln, timvis från
 -- 2025-01-01 till senaste timme där produktion och last finns.
--- Körs av viz/export-se4-vind.sh från projektroten:
---   duckdb < viz/se4-vind.sql
+-- Körs av ./mill Elmix.scala se4 (samma skriptkörare som transform, som
+-- tar bort allt efter två bindestreck på varje rad och delar på semikolon).
+-- Skriv därför aldrig två bindestreck i en sträng.
 -- Läser data/raw/{generation,load,flows,capacity,maxbex}/SE_4_*.parquet och
 -- skriver JSON till viz/data/se4/, som viz/render-se4-vind.py ritar.
 --
@@ -209,7 +210,7 @@ COPY (
            avg(fylld::INT), quantile_cont(saknas_mw, [0.1, 0.5, 0.9]), count(*)
     FROM sh2 WHERE export_70 IS NOT NULL GROUP BY ar, niva, variant
   )
-  SELECT ar, niva, variant, stoppad_mw, round(twh, 3) AS twh, round(medel_gw, 3) AS medel_gw,
+  SELECT ar, niva, variant, round(stoppad_mw, 1) AS stoppad_mw, round(twh, 3) AS twh, round(medel_gw, 3) AS medel_gw,
          round(andel_fylld, 4) AS andel_fylld,
          round(p[1]) AS p10_saknas, round(p[2]) AS p50_saknas, round(p[3]) AS p90_saknas, timmar
   FROM (SELECT * FROM bas UNION ALL SELECT * FROM sc)

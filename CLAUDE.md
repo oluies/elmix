@@ -52,7 +52,7 @@ Allt i Elmix.scala, tre sektioner:
 - `fetch --zon SE_4` begränsar till en zon. `--data load` (A65) och
   `--data maxbex` (JAO:s nordiska maxBex, flödesbaserad kapacitet per
   gräns, ingen nyckel) ingår inte i `all` och hämtas bara för
-  modell/se4-vind (viz/export-se4-vind.sh, kör för hand).
+  modell/se4-vind (`./mill Elmix.scala se4`, kör för hand).
 
 transform.sql är verifierad mot DuckDB 1.5 och delas med Python-varianten -
 rör den inte utan separat verifiering. seed_testdata.sql genererar

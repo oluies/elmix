@@ -1042,6 +1042,33 @@ def doFetchEuInkrementell(): Unit =
     w("prices", "kontrakt", "eur_mwh")(fetchPrices(eic, _, _))
     w("load", "kategori", "mw")(fetchLoad(eic, _, _))
 
+/**
+ * SE4: stoppad vindkraft mot 70-procentsregeln -> viz/modell/se4-vind.html med huvudbilden som SVG
+ * och PNG. SQL:en (viz/se4-vind.sql) kors med samma skriptkorare som transform, ritningen av
+ * viz/render-se4-vind.py. Kravs SE4:s radata, hamtad med till exempel
+ *
+ * ./mill Elmix.scala fetch --start 2025 --end 2026 --data load --zon SE_4
+ *
+ * for generation, load, flows, capacity och maxbex (maxbex fran JAO, ingen nyckel). load och maxbex
+ * ingar inte i den dagliga hamtningen, sa sidan byggs inte om automatiskt: kor om kommandot nar
+ * analysen ska uppdateras och committa sidan med bilderna.
+ */
+def doSe4(): Unit =
+  // Nagon fil per datamangd racker: A68 saknas for SE4 2025 hos ENTSO-E, och SQL:en faller da
+  // tillbaka pa arets 99,9-percentil.
+  val saknas = Seq("generation", "load", "flows", "capacity", "maxbex").filterNot { k =>
+    val d = Raw.resolve(k)
+    Files.isDirectory(d) && Files.list(d).anyMatch(_.getFileName.toString.startsWith("SE_4_"))
+  }
+  if saknas.nonEmpty then
+    sys.error(s"SE4-radata saknas for ${saknas.mkString(", ")} - hamta med fetch --zon SE_4")
+  Files.createDirectories(Path.of("viz", "data", "se4"))
+  runScript(":memory:", Path.of("viz", "se4-vind.sql"))
+  val r = os
+    .proc("python3", "viz/render-se4-vind.py")
+    .call(stdout = os.Inherit, stderr = os.Inherit, check = false)
+  if r.exitCode != 0 then sys.error(s"render-se4-vind.py misslyckades (exit ${r.exitCode})")
+
 def doTransform(): Unit =
   Files.createDirectories(Path.of("data", "marts"))
   runScript("elmix.duckdb", Path.of("transform.sql"))
@@ -1489,9 +1516,10 @@ def main(
     case "fetcheu" => doFetchEu(start, end)
     case "transform" => doTransform()
     case "pca" => doPca()
+    case "se4" => doSe4()
     case "test" => runTests()
     case other =>
-      System.err.println(s"Okant kommando: $other (fetch | fetcheu | transform | pca | test)")
+      System.err.println(s"Okant kommando: $other (fetch | fetcheu | transform | pca | se4 | test)")
       sys.exit(1)
   // DuckDB-native kraschar ibland i sitt shutdown-/teardown-lager i CI (efter att
   // arbetet ar klart och "Klart" skrivits) -> non-zero exit utan stacktrace, aven
