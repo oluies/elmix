@@ -49,6 +49,10 @@ Allt i Elmix.scala, tre sektioner:
   slår ihop dem med årets fil (mergeParquet: en månad/nyckel ersätts bara
   om ENTSO-E returnerade data). viz/fetch-year.sh använder det för
   innevarande år; FETCH_HELT_AR=1 ger helårshämtning.
+- `fetch --zon SE_4` begränsar till en zon. `--data load` (A65) och
+  `--data maxbex` (JAO:s nordiska maxBex, flödesbaserad kapacitet per
+  gräns, ingen nyckel) ingår inte i `all` och hämtas bara för
+  modell/se4-vind (`./mill Elmix.scala se4`, kör för hand).
 
 transform.sql är verifierad mot DuckDB 1.5 och delas med Python-varianten -
 rör den inte utan separat verifiering. seed_testdata.sql genererar

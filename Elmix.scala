@@ -792,13 +792,20 @@ def fetchMonthly(year: Int, f: (OffsetDateTime, OffsetDateTime) => Seq[Row]): Se
     rows
   }
 
-def doFetch(start: Int, end: Int, data: String): Unit =
+/**
+ * zon = "all" eller en enskild zon ("SE_4"). load (A65) och maxbex (JAO) ingar inte i "all": ingen
+ * mart eller dygnssida laser dem, och de hamtas bara for analyser som behover dem
+ * (modell/se4-vind).
+ */
+def doFetch(start: Int, end: Int, data: String, zon: String = "all"): Unit =
   val kinds = data match
     case "all" => List("generation", "prices", "imbalance", "flows", "capacity")
     case k => List(k)
+  val zoner = Zones.toSeq.sortBy(_._1).filter((z, _) => zon == "all" || z == zon)
+  if zoner.isEmpty then sys.error(s"okand zon: $zon (${Zones.keys.toSeq.sorted.mkString(", ")})")
   for
     year <- start to end
-    (zone, eic) <- Zones
+    (zone, eic) <- zoner
     kind <- kinds
   do
     val (from, to) = yearSpan(year)
@@ -821,6 +828,12 @@ def doFetch(start: Int, end: Int, data: String): Unit =
         case "imbalance" if !skipIfExists(p) =>
           writeParquet(p, zone, "category", "eur_mwh", fetchImbalance(eic, from, to))
           Thread.sleep(SleepMs)
+        case "load" if !skipIfExists(p) =>
+          // A65 manadsvis som for DE/FR: ett helt ar i ett anrop ar inte garanterat.
+          writeParquet(p, zone, "kategori", "mw", fetchMonthly(year, fetchLoad(eic, _, _)))
+          Thread.sleep(SleepMs)
+        case "maxbex" if !skipIfExists(p) =>
+          writeParquet(p, zone, "border", "mw", fetchMaxBexAr(zone, year))
         case "flows" if !skipIfExists(p) =>
           // A11 tar, som A75, bara en manad at gangen - se fetchMonthly.
           val rows = Neighbours(zone).toSeq.flatMap { (nb, nbEic) =>
@@ -833,6 +846,72 @@ def doFetch(start: Int, end: Int, data: String): Unit =
           }
           writeParquet(p, zone, "border", "mw", rows)
         case _ => () // fanns redan
+
+// ------------------------------------------------------------ JAO maxBex
+
+/**
+ * Nordisk flodesbaserad kapacitetsberakning (fran 2024-10-29): JAO:s publiceringsverktyg ger det
+ * storsta bilaterala utbytet (maxBex) per grans och marknadstidsenhet. ENTSO-E publicerar inte
+ * detta - A61 och A31 dag-fore svarar "No matching data" for SE4:s granser efter overgangen, och
+ * B09 (flodesbaserade allokeringar) likasa. maxBex galler en grans i taget: summan over gransen ar
+ * inte nodvandigtvis genomforbar samtidigt.
+ */
+val JaoMaxBex = "https://publicationtool.jao.eu/nordic/api/data/maxExchanges"
+
+/** JAO:s zonnamn ("SE4", "DK2", "DE") till repots ("SE_4", "DK_2", "DE_LU"). */
+def jaoZon(z: String): String = z match
+  case "DE" => "DE_LU"
+  case s if s.matches("[A-Z]{2}[0-9]") => s.take(2) + "_" + s.drop(2)
+  case s => s
+
+/**
+ * Plockar ut zonens exportgranser ur ett maxExchanges-svar. Virtuella hjalpzoner (SE3SWL m.fl.,
+ * SydVastlanken) hoppas over: de ar ingen handelsbar grans. key = "SE_4>DK_2".
+ */
+def parseMaxBex(json: String, zone: String): Seq[Row] =
+  val jz = zone.replace("_", "")
+  val pre = s"border_${jz}_"
+  ujson.read(json)("data").arr.toSeq.flatMap { r =>
+    val ts = OffsetDateTime.parse(r("dateTimeUtc").str)
+    r.obj.toSeq.collect {
+      case (k, v) if k.startsWith(pre) && !k.contains("SWL") && !v.isNull =>
+        Row(ts, s"$zone>${jaoZon(k.stripPrefix(pre))}", v.num)
+    }
+  }
+
+def fetchMaxBex(zone: String, from: OffsetDateTime, to: OffsetDateTime): Seq[Row] =
+  @annotation.tailrec
+  def hamta(forsok: Int): String =
+    val resp = requests.get(
+      JaoMaxBex,
+      params = Seq("FromUtc" -> from.format(Iso), "ToUtc" -> to.format(Iso)),
+      connectTimeout = 30000,
+      readTimeout = 120000,
+      check = false
+    )
+    if resp.statusCode == 200 then resp.text()
+    else if forsok >= 4 then
+      sys.error(s"JAO svarade ${resp.statusCode} for $from: ${resp.text().take(200)}")
+    else
+      System.err.println(s"  JAO ${resp.statusCode} - forsok $forsok/4, vantar ${5 * forsok}s")
+      Thread.sleep(5000L * forsok)
+      hamta(forsok + 1)
+  parseMaxBex(hamta(1), zone)
+
+/**
+ * Dygn for dygn: langre fonster ger tomt svar fran JAO (uppmatt 2026-12-23, en vecka = 0 rader).
+ */
+def fetchMaxBexAr(zone: String, year: Int): Seq[Row] =
+  val (from, to) = yearSpan(year)
+  Iterator
+    .iterate(from)(_.plusDays(1))
+    .takeWhile(_.isBefore(to))
+    .flatMap { d =>
+      val rows = fetchMaxBex(zone, d, if d.plusDays(1).isAfter(to) then to else d.plusDays(1))
+      Thread.sleep(SleepMs / 2)
+      rows
+    }
+    .toSeq
 
 /**
  * Hamtar DE/FR: produktion (A75), pris (A44) och total last (A65) till data/raw/eu/. Inga floden -
@@ -893,39 +972,53 @@ def uppdateraManader(
     keyCol: String,
     valCol: String,
     plan: Seq[YearMonth],
-    now: OffsetDateTime
+    now: OffsetDateTime,
+    skapa: Boolean = false
 )(hamta: (OffsetDateTime, OffsetDateTime) => Seq[Row]): Unit =
   for (ar, manader) <- plan.groupBy(_.getYear).toSeq.sortBy(_._1) do
     val p = dir.resolve(s"${zone}_$ar.parquet")
-    if Files.exists(p) then
-      val delar = manader.sorted.map { ym =>
-        val (fr, till) = manadsspann(ym, now)
-        val rows = hamta(fr, till).filter(r => !r.ts.isBefore(fr) && r.ts.isBefore(till))
-        Thread.sleep(SleepMs)
-        (fr, till) -> rows
-      }
-      mergeParquet(p, zone, keyCol, valCol, delar)
+    def delar = manader.sorted.map { ym =>
+      val (fr, till) = manadsspann(ym, now)
+      val rows = hamta(fr, till).filter(r => !r.ts.isBefore(fr) && r.ts.isBefore(till))
+      Thread.sleep(SleepMs)
+      (fr, till) -> rows
+    }
+    if Files.exists(p) then mergeParquet(p, zone, keyCol, valCol, delar)
+    else if skapa then
+      // Bara med uttryckliga --manader: en fil byggs upp manad for manad, sa ett
+      // fel kostar en manad i stallet for ett helt ar. Filen kan alltsa vara
+      // ofullstandig, vilket backfillen inte ser - anvand inte for CI-cachen.
+      println(s"  $p saknas -> skapas av ${manader.sorted.mkString(", ")}")
+      writeParquet(p, zone, keyCol, valCol, delar.flatMap(_._2))
     else if ar == now.getYear then
       println(s"  $p saknas -> hamtar hela $ar")
       writeParquet(p, zone, keyCol, valCol, fetchMonthly(ar, hamta))
     else println(s"  $p saknas -> hoppar over $ar (tidigare ar ags av backfillen)")
 
-def doFetchInkrementell(data: String): Unit =
+/**
+ * manader tom = den dagliga planen (manadsplan). Med uttryckliga manader ("2025-01,2025-02") hamtas
+ * just de, och en saknad arsfil skapas - for manuell hamtning dar en lang hamtning behover kunna
+ * aterupptas manad for manad.
+ */
+def doFetchInkrementell(data: String, zon: String = "all", manader: Seq[YearMonth] = Nil): Unit =
   val now = OffsetDateTime.now(ZoneOffset.UTC)
-  val plan = manadsplan(now)
+  val plan = if manader.nonEmpty then manader else manadsplan(now)
+  val skapa = manader.nonEmpty
   val kinds = data match
     case "all" => List("generation", "flows")
     case k @ ("generation" | "flows") => List(k)
     case k => sys.error(s"--inkrementell galler generation och flows, inte $k")
-  for (zone, eic) <- Zones.toSeq.sortBy(_._1); kind <- kinds do
+  val zoner = Zones.toSeq.sortBy(_._1).filter((z, _) => zon == "all" || z == zon)
+  if zoner.isEmpty then sys.error(s"okand zon: $zon")
+  for (zone, eic) <- zoner; kind <- kinds do
     println(s"$kind $zone ${plan.mkString(", ")}")
     kind match
       case "generation" =>
-        uppdateraManader(Raw.resolve(kind), zone, "psr_type", "mw", plan, now)(
+        uppdateraManader(Raw.resolve(kind), zone, "psr_type", "mw", plan, now, skapa)(
           fetchGeneration(eic, _, _)
         )
       case _ =>
-        uppdateraManader(Raw.resolve(kind), zone, "border", "mw", plan, now) { (fr, till) =>
+        uppdateraManader(Raw.resolve(kind), zone, "border", "mw", plan, now, skapa) { (fr, till) =>
           Neighbours(zone).toSeq.flatMap { (nb, nbEic) =>
             val imp = fetchFlows(eic, nbEic, s"$nb>$zone", fr, till)
             Thread.sleep(SleepMs)
@@ -948,6 +1041,33 @@ def doFetchEuInkrementell(): Unit =
     w("generation", "psr_type", "mw")(fetchGeneration(eic, _, _))
     w("prices", "kontrakt", "eur_mwh")(fetchPrices(eic, _, _))
     w("load", "kategori", "mw")(fetchLoad(eic, _, _))
+
+/**
+ * SE4: stoppad vindkraft mot 70-procentsregeln -> viz/modell/se4-vind.html med huvudbilden som SVG
+ * och PNG. SQL:en (viz/se4-vind.sql) kors med samma skriptkorare som transform, ritningen av
+ * viz/render-se4-vind.py. Kravs SE4:s radata, hamtad med till exempel
+ *
+ * ./mill Elmix.scala fetch --start 2025 --end 2026 --data load --zon SE_4
+ *
+ * for generation, load, flows, capacity och maxbex (maxbex fran JAO, ingen nyckel). load och maxbex
+ * ingar inte i den dagliga hamtningen, sa sidan byggs inte om automatiskt: kor om kommandot nar
+ * analysen ska uppdateras och committa sidan med bilderna.
+ */
+def doSe4(): Unit =
+  // Nagon fil per datamangd racker: A68 saknas for SE4 2025 hos ENTSO-E, och SQL:en faller da
+  // tillbaka pa arets 99,9-percentil.
+  val saknas = Seq("generation", "load", "flows", "capacity", "maxbex").filterNot { k =>
+    val d = Raw.resolve(k)
+    Files.isDirectory(d) && Files.list(d).anyMatch(_.getFileName.toString.startsWith("SE_4_"))
+  }
+  if saknas.nonEmpty then
+    sys.error(s"SE4-radata saknas for ${saknas.mkString(", ")} - hamta med fetch --zon SE_4")
+  Files.createDirectories(Path.of("viz", "data", "se4"))
+  runScript(":memory:", Path.of("viz", "se4-vind.sql"))
+  val r = os
+    .proc("python3", "viz/render-se4-vind.py")
+    .call(stdout = os.Inherit, stderr = os.Inherit, check = false)
+  if r.exitCode != 0 then sys.error(s"render-se4-vind.py misslyckades (exit ${r.exitCode})")
 
 def doTransform(): Unit =
   Files.createDirectories(Path.of("data", "marts"))
@@ -1358,6 +1478,19 @@ def runTests(): Unit =
   )
   Files.list(tmpDir).forEach(Files.delete(_)); Files.delete(tmpDir)
 
+  // JAO maxBex: SE4:s exportgranser plockas ut, SydVastlanken och null hoppas over.
+  val mbx = parseMaxBex(
+    """{"data":[{"dateTimeUtc":"2025-06-01T00:00:00Z","border_SE4_DK2":1189.0,
+      |"border_DK2_SE4":1419.0,"border_SE4_DE":615.0,"border_SE4_SE3SWL":0.0,
+      |"border_SE4_PL":null,"border_SE3_SE4":3777.0}]}""".stripMargin,
+    "SE_4"
+  )
+  check(
+    "parseMaxBex: SE4-export, utan SWL och null",
+    mbx.map(r => r.key -> r.value).toSet == Set("SE_4>DK_2" -> 1189.0, "SE_4>DE_LU" -> 615.0),
+    s"fick $mbx"
+  )
+
   if fails == 0 then println("\nAlla självtester gröna.")
   else { System.err.println(s"\n$fails test misslyckades."); sys.exit(1) }
 
@@ -1367,18 +1500,26 @@ def main(
     start: Int = 2016,
     end: Int = 2026,
     data: String = "all",
+    zon: String = "all",
+    manader: String = "",
     inkrementell: mainargs.Flag = mainargs.Flag()
 ): Unit =
   command match
-    case "fetch" if inkrementell.value => doFetchInkrementell(data)
-    case "fetch" => doFetch(start, end, data)
+    case "fetch" if inkrementell.value =>
+      doFetchInkrementell(
+        data,
+        zon,
+        manader.split(",").map(_.trim).filter(_.nonEmpty).map(YearMonth.parse).toSeq
+      )
+    case "fetch" => doFetch(start, end, data, zon)
     case "fetcheu" if inkrementell.value => doFetchEuInkrementell()
     case "fetcheu" => doFetchEu(start, end)
     case "transform" => doTransform()
     case "pca" => doPca()
+    case "se4" => doSe4()
     case "test" => runTests()
     case other =>
-      System.err.println(s"Okant kommando: $other (fetch | fetcheu | transform | pca | test)")
+      System.err.println(s"Okant kommando: $other (fetch | fetcheu | transform | pca | se4 | test)")
       sys.exit(1)
   // DuckDB-native kraschar ibland i sitt shutdown-/teardown-lager i CI (efter att
   // arbetet ar klart och "Klart" skrivits) -> non-zero exit utan stacktrace, aven
