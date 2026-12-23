@@ -37,6 +37,7 @@
 #   BACKFILL_BUDGET_MIN   minuter att lägga per körning (default 150)
 #   BACKFILL_FORSTA_AR    äldsta år att fylla på (default 2016)
 #   BACKFILL_EU_FORSTA_AR äldsta år för DE/FR (default 2025)
+#   BACKFILL_OBALANS_FORSTA_AR äldsta år med obalanspriser hos ENTSO-E (default 2021)
 set -uo pipefail
 VIZ="$(cd "$(dirname "$0")" && pwd)"
 # Skriptet kör utan `set -e` (se ovan), så ett misslyckat cd skulle annars gå
@@ -47,6 +48,11 @@ cd "$VIZ/.." || { echo "FEL: kan inte nå repot från $VIZ" >&2; exit 1; }
 BUDGET_MIN="${BACKFILL_BUDGET_MIN:-150}"
 FORSTA_AR="${BACKFILL_FORSTA_AR:-2016}"
 EU_FORSTA_AR="${BACKFILL_EU_FORSTA_AR:-2025}"
+# ENTSO-E har inga obalanspriser (A85) för SE före 2021 - svaret är "999 No
+# matching data found". Kravet på obalansfilen gällde ändå alla år, så
+# 2016-2020 räknades aldrig som klara: varje dygn lade backfillen ~15 min på
+# att fråga om dem igen (uppmätt 2026-12-20..22).
+OBALANS_FORSTA_AR="${BACKFILL_OBALANS_FORSTA_AR:-2021}"
 ZONER="SE_1 SE_2 SE_3 SE_4"
 SLAG="generation prices imbalance flows"
 EU_ZONER="DE_LU FR"
@@ -63,6 +69,7 @@ SISTA_AR=$(( $(date -u +%Y) - 1 ))
 ar_kvar() {
   local ar="$1" slag zon
   for slag in $SLAG; do
+    [ "$slag" = imbalance ] && [ "$ar" -lt "$OBALANS_FORSTA_AR" ] && continue
     for zon in $ZONER; do
       [ -f "data/raw/$slag/${zon}_${ar}.parquet" ] || return 0
     done

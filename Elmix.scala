@@ -13,13 +13,17 @@
 //   ./mill Elmix.scala transform
 //
 // fetch ar inkrementell (befintliga Parquet hoppas over) och pausar 2 s
-// mellan anrop. requests och mainargs ar bundlade i Mill-scripts.
+// mellan anrop. requests och mainargs ar bundlade i Mill-scripts. Med
+// --inkrementell hamtas i stallet bara de senaste manaderna och slas ihop med
+// arets befintliga fil, se manadsplan:
+//
+//   ./mill Elmix.scala fetch --data flows --inkrementell
 
 import java.io.{ByteArrayInputStream, ByteArrayOutputStream}
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardCopyOption}
 import java.sql.{Connection, DriverManager}
-import java.time.{Duration as JDuration, OffsetDateTime, ZoneOffset}
+import java.time.{Duration as JDuration, OffsetDateTime, YearMonth, ZoneOffset}
 import java.time.format.DateTimeFormatter
 import java.util.zip.ZipInputStream
 import scala.xml.{Node, XML}
@@ -538,21 +542,87 @@ def writeParquet(path: Path, zone: String, keyCol: String, valCol: String, rows:
   Files.createDirectories(path.getParent)
   withConn(":memory:") { conn =>
     val st = conn.createStatement()
-    st.execute(s"CREATE TABLE t (ts TIMESTAMPTZ, $keyCol VARCHAR, $valCol DOUBLE, zone VARCHAR)")
-    val ps = conn.prepareStatement("INSERT INTO t VALUES (CAST(? AS TIMESTAMPTZ), ?, ?, ?)")
-    var i = 0
-    rows.foreach { r =>
-      ps.setString(1, r.ts.format(Iso)); ps.setString(2, r.key)
-      ps.setDouble(3, r.value); ps.setString(4, zone)
-      ps.addBatch(); i += 1
-      if i % 5000 == 0 then ps.executeBatch()
-    }
-    ps.executeBatch()
-    st.execute(
-      s"COPY t TO '${path.toString.replace("'", "''")}' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 22)"
-    )
+    fyllTabell(conn, "t", keyCol, valCol, zone, rows)
+    st.execute(s"COPY t TO ${sqlStr(path)} $ParquetOpt")
     println(s"  -> $path  (${rows.size} rader)")
   }
+
+val ParquetOpt = "(FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 22)"
+def sqlStr(p: Path): String = "'" + p.toString.replace("'", "''") + "'"
+
+/** Skapar tabellen i rawschemat (ts, nyckel, varde, zone) och fyller den batchvis. */
+def fyllTabell(
+    conn: Connection,
+    tabell: String,
+    keyCol: String,
+    valCol: String,
+    zone: String,
+    rows: Seq[Row]
+): Unit =
+  conn
+    .createStatement()
+    .execute(
+      s"CREATE TABLE $tabell (ts TIMESTAMPTZ, $keyCol VARCHAR, $valCol DOUBLE, zone VARCHAR)"
+    )
+  val ps = conn.prepareStatement(s"INSERT INTO $tabell VALUES (CAST(? AS TIMESTAMPTZ), ?, ?, ?)")
+  var i = 0
+  rows.foreach { r =>
+    ps.setString(1, r.ts.format(Iso)); ps.setString(2, r.key)
+    ps.setDouble(3, r.value); ps.setString(4, zone)
+    ps.addBatch(); i += 1
+    if i % 5000 == 0 then ps.executeBatch()
+  }
+  ps.executeBatch()
+
+/**
+ * Slar ihop nyhamtade manader med en befintlig arsfil. For varje manad (spann) och nyckel
+ * (kraftslag, grans, kontrakt) som ENTSO-E faktiskt returnerade ersatts de gamla raderna i spannet;
+ * allt annat ligger kvar. En manad eller grans som kom tillbaka tom raderar alltsa ingenting -
+ * apiGet ger tomt bade vid "ingen data" och vid vissa fel, och da ar gammal data battre an ett hal.
+ * Skrivs till en temporar fil som sedan flyttas pa plats, sa en krasch mitt i lamnar den gamla
+ * filen orord.
+ */
+def mergeParquet(
+    path: Path,
+    zone: String,
+    keyCol: String,
+    valCol: String,
+    delar: Seq[((OffsetDateTime, OffsetDateTime), Seq[Row])]
+): Unit =
+  delar.collect { case ((fr, _), rows) if rows.isEmpty => YearMonth.from(fr) }.foreach { ym =>
+    println(s"  ingen data for $ym -> behaller den gamla i $path")
+  }
+  val nya = delar.filter(_._2.nonEmpty)
+  if nya.nonEmpty then
+    val tmp = path.resolveSibling(s"${path.getFileName}.tmp")
+    withConn(":memory:") { conn =>
+      val st = conn.createStatement()
+      fyllTabell(conn, "n", keyCol, valCol, zone, nya.flatMap(_._2))
+      st.execute("CREATE TABLE ers (nyckel VARCHAR, fr TIMESTAMPTZ, till TIMESTAMPTZ)")
+      val ps = conn.prepareStatement(
+        "INSERT INTO ers VALUES (?, CAST(? AS TIMESTAMPTZ), CAST(? AS TIMESTAMPTZ))"
+      )
+      for ((fr, till), rows) <- nya; k <- rows.map(_.key).distinct do
+        ps.setString(1, k); ps.setString(2, fr.format(Iso)); ps.setString(3, till.format(Iso))
+        ps.addBatch()
+      ps.executeBatch()
+      st.execute(
+        s"""CREATE TABLE ut AS
+           |SELECT ts, $keyCol, $valCol, zone FROM read_parquet(${sqlStr(path)}) o
+           |WHERE NOT EXISTS (SELECT 1 FROM ers e
+           |  WHERE e.nyckel = o.$keyCol AND o.ts >= e.fr AND o.ts < e.till)
+           |UNION ALL
+           |SELECT ts, $keyCol, $valCol, zone FROM n""".stripMargin
+      )
+      st.execute(s"COPY (SELECT * FROM ut ORDER BY ts, $keyCol) TO ${sqlStr(tmp)} $ParquetOpt")
+      val rs = st.executeQuery("SELECT count(*) FROM ut")
+      rs.next()
+      val manader = nya.map(d => YearMonth.from(d._1._1)).mkString(", ")
+      println(
+        s"  -> $path  (${nya.map(_._2.size).sum} rader for $manader, ${rs.getLong(1)} totalt)"
+      )
+    }
+    Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
 
 /** Kor ett SQL-skript sats for sats. Inga semikolon i SQL-kommentarer! */
 def runScript(db: String, scriptPath: Path): Unit =
@@ -774,6 +844,92 @@ def doFetchEu(start: Int, end: Int): Unit =
       w("generation", "psr_type", "mw", fetchGeneration(eic, _, _))
       w("prices", "kontrakt", "eur_mwh", fetchPrices(eic, _, _))
       w("load", "kategori", "mw", fetchLoad(eic, _, _))
+
+// ------------------------------------------------- Inkrementell hamtning
+
+/**
+ * Manaderna som den dagliga korningen hamtar om: innevarande och foregaende manad, plus en
+ * roterande aldre manad ur de tolv dessforinnan. Att hamta om hela aret varje dygn tog over tre
+ * timmar i december (A75 och A11 tar bara en manad per anrop), och en dag med ett trogt ENTSO-E
+ * slog i Actions sextimmarsgrans. ENTSO-E rattar ibland data i efterhand; med rotationen hamtas
+ * varje manad det senaste aret om var tolfte dag i stallet for varje dag.
+ */
+def manadsplan(now: OffsetDateTime): Seq[YearMonth] =
+  val nu = YearMonth.from(now.withOffsetSameInstant(ZoneOffset.UTC))
+  Seq(nu.minusMonths(2 + now.toLocalDate.toEpochDay % 12), nu.minusMonths(1), nu)
+
+/** Halvoppet manadsspann i UTC, klippt mot nutid - samma grans som monthlySpans. */
+def manadsspann(ym: YearMonth, now: OffsetDateTime): (OffsetDateTime, OffsetDateTime) =
+  val s = ym.atDay(1).atStartOfDay().atOffset(ZoneOffset.UTC)
+  (s, if s.plusMonths(1).isAfter(now) then now else s.plusMonths(1))
+
+/**
+ * Hamtar planens manader for en zon och ett dataset och slar ihop dem med arsfilerna. Saknas
+ * innevarande ars fil (nyar, kall cache) hamtas hela aret som forr. Saknas ett tidigare ars fil
+ * hoppas det over: de aren ager backfillen, och en fil med bara en manad i skulle se ut som ett
+ * klart ar.
+ */
+def uppdateraManader(
+    dir: Path,
+    zone: String,
+    keyCol: String,
+    valCol: String,
+    plan: Seq[YearMonth],
+    now: OffsetDateTime
+)(hamta: (OffsetDateTime, OffsetDateTime) => Seq[Row]): Unit =
+  for (ar, manader) <- plan.groupBy(_.getYear).toSeq.sortBy(_._1) do
+    val p = dir.resolve(s"${zone}_$ar.parquet")
+    if Files.exists(p) then
+      val delar = manader.sorted.map { ym =>
+        val (fr, till) = manadsspann(ym, now)
+        val rows = hamta(fr, till).filter(r => !r.ts.isBefore(fr) && r.ts.isBefore(till))
+        Thread.sleep(SleepMs)
+        (fr, till) -> rows
+      }
+      mergeParquet(p, zone, keyCol, valCol, delar)
+    else if ar == now.getYear then
+      println(s"  $p saknas -> hamtar hela $ar")
+      writeParquet(p, zone, keyCol, valCol, fetchMonthly(ar, hamta))
+    else println(s"  $p saknas -> hoppar over $ar (tidigare ar ags av backfillen)")
+
+def doFetchInkrementell(data: String): Unit =
+  val now = OffsetDateTime.now(ZoneOffset.UTC)
+  val plan = manadsplan(now)
+  val kinds = data match
+    case "all" => List("generation", "flows")
+    case k @ ("generation" | "flows") => List(k)
+    case k => sys.error(s"--inkrementell galler generation och flows, inte $k")
+  for (zone, eic) <- Zones.toSeq.sortBy(_._1); kind <- kinds do
+    println(s"$kind $zone ${plan.mkString(", ")}")
+    kind match
+      case "generation" =>
+        uppdateraManader(Raw.resolve(kind), zone, "psr_type", "mw", plan, now)(
+          fetchGeneration(eic, _, _)
+        )
+      case _ =>
+        uppdateraManader(Raw.resolve(kind), zone, "border", "mw", plan, now) { (fr, till) =>
+          Neighbours(zone).toSeq.flatMap { (nb, nbEic) =>
+            val imp = fetchFlows(eic, nbEic, s"$nb>$zone", fr, till)
+            Thread.sleep(SleepMs)
+            val exp =
+              fetchFlows(nbEic, eic, s"$zone>$nb", fr, till).map(r => r.copy(value = -r.value))
+            Thread.sleep(SleepMs)
+            imp ++ exp
+          }
+        }
+
+def doFetchEuInkrementell(): Unit =
+  val now = OffsetDateTime.now(ZoneOffset.UTC)
+  val plan = manadsplan(now)
+  for (zone, eic) <- EuZones.toSeq.sortBy(_._1) do
+    def w(kind: String, keyCol: String, valCol: String)(
+        f: (OffsetDateTime, OffsetDateTime) => Seq[Row]
+    ): Unit =
+      println(s"eu/$kind $zone ${plan.mkString(", ")}")
+      uppdateraManader(Raw.resolve("eu").resolve(kind), zone, keyCol, valCol, plan, now)(f)
+    w("generation", "psr_type", "mw")(fetchGeneration(eic, _, _))
+    w("prices", "kontrakt", "eur_mwh")(fetchPrices(eic, _, _))
+    w("load", "kategori", "mw")(fetchLoad(eic, _, _))
 
 def doTransform(): Unit =
   Files.createDirectories(Path.of("data", "marts"))
@@ -1111,6 +1267,71 @@ def runTests(): Unit =
     s"fick $cap"
   )
 
+  // Manadsplanen: alltid innevarande och foregaende manad, och den roterande
+  // manaden gar runt alla tolv manader fore dem pa tolv dygn i foljd.
+  val dag0 = OffsetDateTime.parse("2027-01-05T06:00Z")
+  val planer = (0 until 12).map(d => manadsplan(dag0.plusDays(d)))
+  check(
+    "manadsplan: innevarande och foregaende manad (aven over arsskiftet)",
+    planer.forall(p => p.takeRight(2) == Seq(YearMonth.of(2026, 12), YearMonth.of(2027, 1))),
+    s"fick ${planer.head}"
+  )
+  val roterade = planer.map(_.head).toSet
+  check(
+    "manadsplan: rotationen tacker de tolv foregaende manaderna",
+    roterade == (2 to 13).map(i => YearMonth.of(2027, 1).minusMonths(i)).toSet,
+    s"fick ${roterade.toSeq.sorted}"
+  )
+  check(
+    "manadsspann klipps mot nutid",
+    manadsspann(YearMonth.of(2027, 1), dag0) == (OffsetDateTime.parse("2027-01-01T00:00Z"), dag0)
+  )
+
+  // mergeParquet: ersatter bara manad+nyckel som kom tillbaka, ror inget annat.
+  val tmpDir = Files.createTempDirectory("elmix-merge")
+  val mp = tmpDir.resolve("SE_1_2026.parquet")
+  val t = (s: String) => OffsetDateTime.parse(s)
+  val mar = (t("2026-03-01T00:00Z"), t("2026-04-01T00:00Z"))
+  val apr = (t("2026-04-01T00:00Z"), t("2026-05-01T00:00Z"))
+  writeParquet(
+    mp,
+    "SE_1",
+    "border",
+    "mw",
+    Seq(
+      Row(t("2026-03-10T00:00Z"), "A", 1),
+      Row(t("2026-03-10T00:00Z"), "B", 2),
+      Row(t("2026-04-10T00:00Z"), "A", 3)
+    )
+  )
+  mergeParquet(
+    mp,
+    "SE_1",
+    "border",
+    "mw",
+    Seq(mar -> Seq(Row(t("2026-03-11T00:00Z"), "A", 10)), apr -> Nil)
+  )
+  val efter = withConn(":memory:") { conn =>
+    val rs = conn
+      .createStatement()
+      .executeQuery(
+        s"SELECT strftime(ts AT TIME ZONE 'UTC', '%m-%d') || border || mw::INT FROM read_parquet(${sqlStr(mp)}) ORDER BY 1"
+      )
+    Iterator.continually(rs).takeWhile(_.next()).map(_.getString(1)).toList
+  }
+  check(
+    "mergeParquet: A i mars ersatt, B i mars och tom april orörda",
+    efter == List("03-10B2", "03-11A10", "04-10A3"),
+    s"fick $efter"
+  )
+  val fore = Files.getLastModifiedTime(mp)
+  mergeParquet(mp, "SE_1", "border", "mw", Seq(mar -> Nil))
+  check(
+    "mergeParquet: bara tomma manader -> filen rors inte",
+    Files.getLastModifiedTime(mp) == fore && !Files.exists(tmpDir.resolve("SE_1_2026.parquet.tmp"))
+  )
+  Files.list(tmpDir).forEach(Files.delete(_)); Files.delete(tmpDir)
+
   if fails == 0 then println("\nAlla självtester gröna.")
   else { System.err.println(s"\n$fails test misslyckades."); sys.exit(1) }
 
@@ -1119,10 +1340,13 @@ def main(
     @mainargs.arg(positional = true) command: String,
     start: Int = 2016,
     end: Int = 2026,
-    data: String = "all"
+    data: String = "all",
+    inkrementell: mainargs.Flag = mainargs.Flag()
 ): Unit =
   command match
+    case "fetch" if inkrementell.value => doFetchInkrementell(data)
     case "fetch" => doFetch(start, end, data)
+    case "fetcheu" if inkrementell.value => doFetchEuInkrementell()
     case "fetcheu" => doFetchEu(start, end)
     case "transform" => doTransform()
     case "pca" => doPca()

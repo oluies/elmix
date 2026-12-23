@@ -10,7 +10,8 @@
 # fångat årsskiftesbuggen: tom glob under pipefail dödade steget innan mill kördes.
 set -uo pipefail
 VIZ="$(cd "$(dirname "$0")" && pwd)"
-Y=2026
+# Innevarande år: det är det enda som hämtas inkrementellt.
+Y="$(date -u +%Y)"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 
@@ -33,6 +34,7 @@ fail() { fails=$((fails + 1)); echo "  FAIL  $1  $2"; }
 # STUB_FALLER=<slag> får `fetch --data <slag>` att exita 1 utan att skriva något.
 cat > mill <<'STUB'
 #!/usr/bin/env bash
+echo "$*" >> "$PWD/anrop.log"
 case "${2:-}" in
   fetch)
     slag="$(printf '%s\n' "$@" | grep -A1 -x -- --data | tail -1)"
@@ -54,9 +56,10 @@ done
 # Utgångsläge: alla filer finns före körningen.
 lagg_upp() { rm -f data/raw/*/*.parquet; for f in $ALLA; do echo x > "$f"; done; }
 
-kor() { # STUB_SKRIVER-lista [STUB_FALLER] -> exitkod + stderr i $UT
+kor() { # STUB_SKRIVER-lista [STUB_FALLER] [år] -> exitkod + stderr i $UT, anrop i anrop.log
+  rm -f anrop.log
   UT="$(STUB_SKRIVER="$1" STUB_FALLER="${2:-}" RETRY_PAUS=0 ENTSOE_API_KEY=dummy PATH="$T:$PATH" \
-        bash viz/fetch-year.sh "$Y" 2>&1)"
+        FETCH_HELT_AR="${HELT:-}" bash viz/fetch-year.sh "${3:-$Y}" 2>&1)"
   echo "$?" > exitkod
 }
 
@@ -99,9 +102,60 @@ else
   fail "valfri capacity faller -> exit 0, gamla filer återställda" "exit $(cat exitkod): $UT"
 fi
 
+# 6. Inkrementellt (innevarande år): generation och flöden rensas inte före
+#    hämtningen utan slås ihop av mill, så de ligger kvar även när stubben inte
+#    skriver dem. Priserna hämtas fortfarande om helt.
+lagg_upp
+UTAN_MANAD="$(echo "$ALLA" | tr ' ' '\n' | grep -v -e /generation/ -e /flows/ | tr '\n' ' ')"
+kor "$UTAN_MANAD"
+if [ "$(cat exitkod)" = 0 ] && [ "$(cat "data/raw/generation/SE_1_$Y.parquet")" = x ] &&
+   [ "$(cat "data/raw/prices/SE_1_$Y.parquet")" = new ] &&
+   grep -q -- "--data generation --inkrementell" anrop.log &&
+   grep -q -- "--data flows --inkrementell" anrop.log &&
+   ! grep -q -- "--data prices --inkrementell" anrop.log &&
+   grep -q -- "fetcheu .*--inkrementell" anrop.log; then
+  pass "inkrementellt: generation/flöden behålls och slås ihop, priser helt"
+else
+  fail "inkrementellt: generation/flöden behålls och slås ihop, priser helt" "exit $(cat exitkod): $(cat anrop.log): $UT"
+fi
+
+# 7. FETCH_HELT_AR=1 ger det gamla beteendet: allt rensas och hämtas om, och en
+#    generationsfil som inte kommer tillbaka fäller steget.
+lagg_upp
+HELT=1 kor "$(echo "$ALLA" | tr ' ' '\n' | grep -v "generation/SE_1_$Y" | tr '\n' ' ')"
+if [ "$(cat exitkod)" != 0 ] && echo "$UT" | grep -q "generation/SE_1_$Y.parquet" &&
+   ! grep -q -- "--inkrementell" anrop.log; then
+  pass "FETCH_HELT_AR=1: hela året, vakten fäller tappad generation"
+else
+  fail "FETCH_HELT_AR=1: hela året, vakten fäller tappad generation" "exit $(cat exitkod): $(cat anrop.log): $UT"
+fi
+
+# 8. Ett äldre år som anges uttryckligen hämtas alltid om helt.
+P=$((Y - 1))
+for f in $ALLA; do echo x > "${f%_"$Y".parquet}_$P.parquet"; done
+kor "" "" "$P"
+if [ ! -f "data/raw/generation/SE_1_$P.parquet" ] && ! grep -q -- "--inkrementell" anrop.log; then
+  pass "äldre år: hämtas om helt, inte inkrementellt"
+else
+  fail "äldre år: hämtas om helt, inte inkrementellt" "$(cat anrop.log)"
+fi
+rm -f data/raw/*/*_"$P".parquet
+
+# 9. Flödena faller i inkrementellt läge: årets filer ligger kvar orörda och
+#    skrivs inte över av backupen (cp -n).
+lagg_upp
+echo nyare > "data/raw/flows/SE_2_$Y.parquet"
+kor "$ALLA" flows
+if [ "$(cat exitkod)" = 0 ] && [ "$(cat "data/raw/flows/SE_2_$Y.parquet")" = nyare ] &&
+   echo "$UT" | grep -q "flows-hämtningen"; then
+  pass "inkrementellt: flöden faller -> befintliga filer orörda"
+else
+  fail "inkrementellt: flöden faller -> befintliga filer orörda" "exit $(cat exitkod): $UT"
+fi
+
 # 5. Årsvalideraren ska avvisa skräp och släppa igenom tomt/giltigt.
 ok_ar() { bash "$VIZ/kontrollera-ar.sh" "$1" >/dev/null 2>&1; }
-if ok_ar "" && ok_ar 2026 && ! ok_ar "2026; echo pwned" && ! ok_ar "2026 2025" &&
+if ok_ar "" && ok_ar "$Y" && ! ok_ar "2026; echo pwned" && ! ok_ar "2026 2025" &&
    ! ok_ar "-rf" && ! ok_ar 1999; then
   pass "kontrollera-ar: släpper igenom tomt/2026, avvisar skräp"
 else

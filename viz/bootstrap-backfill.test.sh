@@ -157,5 +157,17 @@ else
   fail "eu bara från sitt startår" "exit $EXIT: $(cat anrop.log 2>/dev/null)"
 fi
 
+# 9. Obalanspriser finns inte hos ENTSO-E före 2021. Ett år utan dem räknas
+#    som klart före startåret, men inte efter.
+rm -rf data
+for a in $(seq 2016 "$FORRA"); do lagg_upp_ar "$a"; done
+rm -f data/raw/imbalance/*_2019.parquet data/raw/imbalance/*_2023.parquet
+kor BACKFILL_FORSTA_AR=2016
+if [ "$EXIT" = 0 ] && ! grep -q "^fetch 2019$" anrop.log && grep -q "^fetch 2023$" anrop.log; then
+  pass "obalans krävs bara från 2021"
+else
+  fail "obalans krävs bara från 2021" "exit $EXIT: $(cat anrop.log 2>/dev/null): $UT"
+fi
+
 if [ "$fails" = 0 ]; then echo "Alla backfill-tester gröna."
 else echo "$fails test misslyckades." >&2; exit 1; fi

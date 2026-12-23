@@ -14,6 +14,10 @@ on:
         description: 'År att hämta om (tomt = innevarande)'
         type: string
         default: ''
+      helt_ar:
+        description: 'Hämta om hela innevarande år i stället för bara de senaste månaderna'
+        type: boolean
+        default: false
 
 permissions:
   contents: write          # för att committa/pusha ombyggd docs/
@@ -109,6 +113,8 @@ jobs:
         env:
           ENTSOE_API_KEY: ${{ secrets.ENTSOE_API_KEY }}
           AR: ${{ inputs.ar }}
+          # Tomt vid schemalagda körningar (inputs saknas då) -> inkrementellt.
+          FETCH_HELT_AR: ${{ inputs.helt_ar && '1' || '' }}
         run: |
           ./viz/kontrollera-ar.sh "$AR"
           ./viz/fetch-year.sh "$AR"
