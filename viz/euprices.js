@@ -37,6 +37,11 @@
     shareP: ['Andel av perioden', 'Share of period'],
     ofSoFar: ['av året hittills, inte ett helår', 'of the year so far, not a full year'],
     negp: ['negativt pris', 'negative price'],
+    negH: ['Timmar med negativt elpris per elområde', 'Hours with a negative electricity price by bidding zone'],
+    negSub: ['Antal timmar per månad då day-ahead-priset var under 0 EUR/MWh. Alla fyra diagram har samma skala, så höjderna går att jämföra mellan elområdena. Kvartspriser (från oktober 2025) räknas som kvarts timmar. Senaste månaden är ofullständig, och * markerar ett pågående år.',
+      'Hours per month when the day-ahead price was below 0 EUR/MWh. All four charts share one scale, so the heights can be compared across zones. Quarter-hour prices (from October 2025) count as quarter hours. The latest month is incomplete, and * marks a year in progress.'],
+    negHrs: ['timmar', 'hours'],
+    negYear: ['Timmar per år', 'Hours per year'],
     partialNote: [(yr, mo) => `* ${yr} är ett pågående år: andelarna gäller januari–${mo} och är inte jämförbara med helåren. Vinterns dyra timmar och vårflodens billiga väger inte lika förrän året är slut.`,
       (yr, mo) => `* ${yr} is a year in progress: the shares cover January–${mo} and are not comparable with the full years. Winter’s dear hours and the spring melt’s cheap ones do not carry equal weight until the year is complete.`]
   }
@@ -67,8 +72,21 @@
   const heatChart = echarts.init($('heat'))
   if (hasElec) $('elec-section').hidden = false
   const elecChart = hasElec ? echarts.init($('elec')) : null
+  // Ett diagram per svensk zon med negativa timmar per månad. Utan n-serie
+  // (en äldre payload) döljs avsnittet.
+  const negZones = E.zones.filter(z => z.se && z.n && z.n.some(v => v != null))
+    .sort((a, b) => a.label.localeCompare(b.label))
+  if (negZones.length) $('neg-section').hidden = false
+  const negCharts = negZones.map(z => {
+    const id = 'neg-' + z.code
+    $('neg-charts').insertAdjacentHTML('beforeend',
+      `<div class="neg"><h3>${z.label}</h3><div id="${id}" class="chart neg-chart" role="img"></div>` +
+      `<p class="sub" id="${id}-ar"></p></div>`)
+    return echarts.init($(id))
+  })
   window.addEventListener('resize', () => {
     barsChart.resize(); heatChart.resize(); if (elecChart) elecChart.resize()
+    negCharts.forEach(c => c.resize())
   })
 
   // --- Rangordnade staplar för månad mi -------------------------------------
@@ -204,6 +222,46 @@
     }
   }
 
+  // --- Negativa timmar per månad, ett diagram per svensk zon --------------------
+  // Gemensam y-axel: hela poängen är att kunna jämföra zonerna.
+  function renderNeg() {
+    if (!negZones.length) return
+    $('neg-h').textContent = TXT.negH[li()]
+    $('neg-sub').textContent = TXT.negSub[li()]
+    const nf = v => v.toLocaleString(lang === 'en' ? 'en-GB' : 'sv-SE', { maximumFractionDigits: 0 })
+    const ymax = Math.max(...negZones.flatMap(z => z.n.filter(v => v != null)))
+    const axel = E.months.map(m => m.slice(5) === '01' ? m.slice(0, 4) : '')
+    const sista = E.months[E.months.length - 1].slice(0, 4)
+    negZones.forEach((z, i) => {
+      const perAr = {}
+      E.months.forEach((m, j) => {
+        if (z.n[j] != null) perAr[m.slice(0, 4)] = (perAr[m.slice(0, 4)] || 0) + z.n[j]
+      })
+      const arText = Object.entries(perAr)
+        .map(([y, h]) => `${y}${y === sista ? '*' : ''}: ${nf(h)} h`).join(' · ')
+      $('neg-' + z.code + '-ar').textContent = TXT.negYear[li()] + ': ' + arText
+      $('neg-' + z.code).setAttribute('aria-label',
+        `${z.label}, ${TXT.negH[li()].toLowerCase()}. ${TXT.negYear[li()]}: ${arText}`)
+      negCharts[i].setOption({
+        animation: false,
+        grid: { top: 30, bottom: 30, left: 54, right: 16 },
+        tooltip: {
+          trigger: 'axis', axisPointer: { type: 'shadow' },
+          formatter: p => p[0].value == null
+            ? `${fmtMonth(E.months[p[0].dataIndex])}: ${TXT.noData[li()]}`
+            : `<b>${z.label}</b> · ${fmtMonth(E.months[p[0].dataIndex])}<br/>` +
+              `${nf(p[0].value)} ${TXT.negHrs[li()]} ${TXT.negp[li()]}`
+        },
+        xAxis: { type: 'category', data: E.months, axisTick: { show: false },
+          axisLabel: { interval: 0, formatter: (v, j) => axel[j], fontSize: 11 } },
+        yAxis: { type: 'value', max: Math.ceil(ymax / 50) * 50, name: TXT.negHrs[li()],
+          axisLabel: { fontSize: 11 } },
+        series: [{ type: 'bar', data: z.n.map(v => v == null ? null : +v.toFixed(1)),
+          barCategoryGap: '20%', itemStyle: { color: SE } }]
+      }, true)
+    })
+  }
+
   // Not under diagrammet, bara när det valda året är pågående.
   function syncPartial() {
     const el = $('elec-partial')
@@ -257,6 +315,7 @@
       elecChart.setOption(elecOption(), true); elecChart.resize()
       syncPartial()
     }
+    renderNeg()
     renderTable()
   }
 

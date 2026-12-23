@@ -43,6 +43,8 @@ for z in zones:
     out_zones.append({
         "code": z["code"], "label": z["label"], "land": z["land"],
         "cc": z["cc"], "se": z["se"], "mean": mean, "v": v, "b": below, "h": zh,
+        # n = timmar med negativt pris per månad, alignat mot months (null = saknas).
+        "n": [z.get("neg", {}).get(m) for m in all_months],
     })
 
 # Sortera fallande på totalmedel (zoner utan data sist).
