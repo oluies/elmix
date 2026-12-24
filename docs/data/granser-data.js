@@ -1,4 +1,4 @@
-window.elmixGranser = { updated: "2026-12-23", trade: [
+window.elmixGranser = { updated: "2026-12-24", trade: [
 	{"z":"SE_1","y":2024,"nb":"FI","in_twh":0.844,"ut_twh":4.915},
 	{"z":"SE_1","y":2024,"nb":"NO_4","in_twh":0.72,"ut_twh":1.425},
 	{"z":"SE_1","y":2024,"nb":"SE_2","in_twh":0.569,"ut_twh":9.366},
