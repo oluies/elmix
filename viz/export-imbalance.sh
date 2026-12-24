@@ -63,7 +63,7 @@ COPY (SELECT zone, ts, round(diff, 2) AS diff FROM imb ORDER BY zone, ts)
 -- mellan -150 och +150; exakta nollor räknas separat och ritas inte, och
 -- svansarna utanför +/-150 saknas hellre än skalas om.
 COPY (
-  WITH base AS (SELECT zone, year(ts) AS y, diff FROM imb),
+  WITH base AS (SELECT zone, year(ts) AS y, ts, diff FROM imb),
   stat AS (
     SELECT zone, y, count(*) AS n,
       round(100.0 * count(*) FILTER (WHERE diff = 0) / count(*), 1) AS pct_zero,
@@ -74,7 +74,9 @@ COPY (
       round(quantile_cont(diff, 0.50), 1) AS p50,
       round(quantile_cont(diff, 0.75), 1) AS p75,
       round(quantile_cont(diff, 0.95), 1) AS p95,
-      round(min(diff), 0) AS lo, round(max(diff), 0) AS hi
+      round(min(diff), 0) AS lo, round(max(diff), 0) AS hi,
+      -- Sista perioden (UTC) - ritningen märker ett ofullständigt år med den.
+      strftime(max(ts), '%Y-%m-%d') AS sista
     FROM base GROUP BY zone, y
   ),
   bins AS (
@@ -87,7 +89,7 @@ COPY (
     FROM bins GROUP BY zone, y
   )
   SELECT s.zone, s.y, s.n, s.pct_zero, s.pct_near, s.pct_out,
-         s.p05, s.p25, s.p50, s.p75, s.p95, s.lo, s.hi, h.b, h.c
+         s.p05, s.p25, s.p50, s.p75, s.p95, s.lo, s.hi, s.sista, h.b, h.c
   FROM stat s JOIN hist h ON h.zone = s.zone AND h.y = s.y
   WHERE s.y >= $START_YEAR
   ORDER BY s.zone, s.y
