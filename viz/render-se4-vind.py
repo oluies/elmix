@@ -72,7 +72,7 @@ def varaktighet(fristaende):
         o.append(f'<text x="{X0-50}" y="36" style="font-size:22px;font-weight:700">'
                  'SE4: nettoproduktion med och utan den stoppade vindkraften</text>')
         o.append(f'<text x="{X0-50}" y="60" class="sub" style="font-size:13px">Varaktighetskurva, timvis. '
-                 'Tillskottet följer SE4:s faktiska vindprofil. Streckad linje: 70 % av handelsbar exportkapacitet.</text>')
+                 'Över 0 = överskott, under 0 = underskott som importeras. Streckad linje: 70 % av handelsbar exportkapacitet.</text>')
     step = 1000 if hi - lo <= 8000 else 2000
     for g in range(int(lo), int(hi) + 1, step):
         o.append(f'<line x1="{X0}" y1="{sy(g):.1f}" x2="{X1}" y2="{sy(g):.1f}" stroke="{rule}"/>')
@@ -234,7 +234,14 @@ def fig(h_sv, h_en, body): return f'<div class="fig"><p class="figh">{dual(h_sv,
 
 block = "\n".join([
     fig("Varaktighetskurva · SE4 netto med och utan stoppad vindkraft", "Duration curve · SE4 net with and without stopped wind",
-        varaktighet(False) + '<p class="dl"><a href="se4-vind-varaktighet.svg" download>SVG</a> · '
+        varaktighet(False) + '<p class="cap">' + dual(
+            "Över 0: SE4 producerar mer än elområdet förbrukar, och överskottet kan exporteras. "
+            "Under 0: SE4 förbrukar mer än det producerar, och underskottet täcks av import, nästan helt från SE3. "
+            "−1 500 betyder att 1 500 MW fattades den timmen.",
+            "Above 0: SE4 produces more than the zone consumes, and the surplus can be exported. "
+            "Below 0: SE4 consumes more than it produces, and the deficit is covered by imports, almost entirely from SE3. "
+            "−1,500 means 1,500 MW was short in that hour.") + '</p>'
+        '<p class="dl"><a href="se4-vind-varaktighet.svg" download>SVG</a> · '
         '<a href="se4-vind-varaktighet.png" download>PNG</a></p>'),
     fig("Tillskott per månad, alla verk i drift", "Addition by month, all turbines running", manadsstaplar()),
     fig("Per år och scenario", "By year and scenario", tabell()),
