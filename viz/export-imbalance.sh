@@ -16,6 +16,11 @@ cd "$(dirname "$0")/.."
 
 START_YEAR="${IMBALANCE_START_YEAR:-2022}"
 END_YEAR="$(date -u +%Y)"
+# Hämtningens slut för innevarande år: midnatt UTC i dag. eSett returnerar även
+# perioder från själva slutdygnet (2026-12-24 kom fyra kvartar med), så de
+# filtreras bort nedan. Annars blir sista dagen fel och dagens första timme
+# hamnar i årsstatistiken.
+SLUT="$(date -u +%Y-%m-%d)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p viz/data
@@ -29,7 +34,7 @@ fail=0
 for z in "${EIC_KEYS[@]}"; do
   for (( y=START_YEAR; y<=END_YEAR; y++ )); do
     end="$(( y + 1 ))-01-01T00:00:00.000Z"
-    [ "$y" -eq "$END_YEAR" ] && end="$(date -u +%Y-%m-%d)T00:00:00.000Z"
+    [ "$y" -eq "$END_YEAR" ] && end="${SLUT}T00:00:00.000Z"
     url="https://api.opendata.esett.com/EXP14/Prices?start=${y}-01-01T00:00:00.000Z&end=${end}&mba=$(eic_of "$z")"
     ok=0
     for attempt in 1 2 3; do
@@ -54,7 +59,8 @@ SELECT mba AS zone,
        CAST(timestampUTC AS TIMESTAMP) AS ts,
        CAST(imblSpotDifferencePrice AS DOUBLE) AS diff
 FROM read_json_auto('$TMP/*.json', union_by_name = true)
-WHERE imblSpotDifferencePrice IS NOT NULL;
+WHERE imblSpotDifferencePrice IS NOT NULL
+  AND CAST(timestampUTC AS TIMESTAMP) < TIMESTAMP '$SLUT 00:00:00';
 
 COPY (SELECT zone, ts, round(diff, 2) AS diff FROM imb ORDER BY zone, ts)
   TO 'viz/data/imbalance.parquet' (FORMAT parquet, COMPRESSION zstd);
