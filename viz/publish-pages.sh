@@ -35,7 +35,12 @@ china_ok viz/data/ember-data.js || echo "VARNING: ingen användbar ember-data.js
 # Elpris per elområde EU+Norge (Energy-Charts, ingen nyckel) – icke-fatal.
 # Fallback: återanvänd redan publicerad data så sidan inte raderas ur docs/.
 ./viz/export-euprices.sh || echo "VARNING: export-euprices misslyckades – elpris-sidan ej uppdaterad" >&2
-[ -f viz/data/euprices-data.js ] || cp docs/data/euprices-data.js viz/data/ 2>/dev/null || true
+# Samma krav som för Kina-sidan: filen ska innehålla zoner, inte bara finnas.
+# 2026-12-24 skrev exporten en tom payload när Energy-Charts låg nere, och den
+# publicerades eftersom kontrollen var -f. Företagets elpris läser samma fil.
+euprices_ok() { [ -f "$1" ] && grep -q '"code":"SE3"' "$1"; }
+euprices_ok viz/data/euprices-data.js || cp docs/data/euprices-data.js viz/data/ 2>/dev/null || true
+euprices_ok viz/data/euprices-data.js || echo "VARNING: ingen användbar euprices-data.js – elprissidan blir tom" >&2
 # Betalar batteriet sig (Energy-Charts, ingen nyckel) – icke-fatalt. MASTE ligga
 # fore `rm -rf docs` nedan: uttagets fallback laser docs/data/bess-data.js, och
 # efter raderingen finns den inte kvar att falla tillbaka pa.

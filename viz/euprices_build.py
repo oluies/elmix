@@ -59,6 +59,12 @@ payload = {
     "thresholds": thresholds,
     "zones": out_zones,
 }
+# Utan en enda zon skulle en giltig men tom payload skrivas, och den passerade
+# publiceringens fallback (som bara såg att filen fanns): 2026-12-24 publicerades
+# en elprissida utan data när Energy-Charts inte svarade för någon zon. Skriv då
+# ingenting, så att den publicerade datan används i stället.
+if not out_zones:
+    sys.exit("FEL: ingen zon gav data - skriver inte euprices-data.js")
 with open(outfile, "w") as f:
     f.write("window.euPrices = ")
     json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
