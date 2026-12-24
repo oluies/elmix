@@ -70,12 +70,12 @@ jobs:
       # att kosta timmar. Testas därför på samma sätt som vakterna ovan.
       - name: Test av backfillen
         run: ./viz/bootstrap-backfill.test.sh
-      # SE4-analysen (modell/se4-vind.html) byggs för hand, så det här är dess
-      # enda löpande kontroll: skalning, kapning, kvart till timme, sommartid.
       # grindad (retry.sh) avgör om en transform/pca som dött efter "Klart." får
       # godkännas - fel åt ena hållet fäller bygget, åt andra döljer det fel.
       - name: Test av retry och grindad
         run: ./viz/retry.test.sh
+      # SE4-analysen (modell/se4-vind.html) byggs för hand, så det här är dess
+      # enda löpande kontroll: skalning, kapning, kvart till timme, sommartid.
       - name: Test av SE4-analysen
         run: ./viz/se4-vind.test.sh
 
