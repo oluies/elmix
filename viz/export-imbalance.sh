@@ -54,9 +54,11 @@ fi
 
 duckdb <<SQL
 -- read_json_auto läser timestampUTC ("2025-01-01T00:00:00Z") som TIMESTAMPTZ,
--- och CAST till TIMESTAMP räknar om till sessionens tidszon. Utan den här
--- raden blev ts en timme för sent på en maskin i svensk tid (2022 fick 8 759
+-- och CAST till TIMESTAMP räknar om till sessionens tidszon. Utan SET
+-- TimeZone nedan blev ts en timme för sent på en maskin i svensk tid (2022 fick 8 759
 -- timmar och 2026 en kvart av slutdygnet), medan CI i UTC räknade rätt.
+-- LOAD icu som i de andra exportskripten: tidszonerna kommer från ICU.
+LOAD icu;
 SET TimeZone = 'UTC';
 CREATE OR REPLACE TABLE imb AS
 SELECT mba AS zone,
