@@ -61,10 +61,15 @@ grindad() {
   # skrivs direkt efter markeringen fick annars samma tid och räknades som
   # gammal (CI, #151). Ingen tidigare körning skriver filerna så nära inpå.
   perl -e 'my $t = time - 1; utime $t, $t, $ARGV[0]' "$start"
-  # Utdata samlas och skrivs sedan ut: en pipe genom tee skulle kräva
-  # PIPESTATUS, som inte överlever ett || i bash.
-  "$@" > "$logg" 2>&1 || rc=$?
-  cat "$logg"
+  # Utdata går genom tee så att den syns medan kommandot kör - en transform
+  # som hänger sig ska inte ge en tom CI-logg - och sparas för markören.
+  # Felkoden tas ur PIPESTATUS[0], som bara finns direkt efter pipelinen. Där
+  # får set -e inte avbryta först, så det stängs av tillfälligt och återställs.
+  local e=""
+  case "$-" in *e*) e=1; set +e ;; esac
+  "$@" 2>&1 | tee "$logg"
+  rc=${PIPESTATUS[0]}
+  [ -n "$e" ] && set -e
   if [ "$rc" -ne 0 ] && grep -qF -- "$markor" "$logg"; then
     for f in "${filer[@]}"; do
       [ -n "$(find "$f" -newer "$start" 2>/dev/null)" ] || { nya=0; break; }
