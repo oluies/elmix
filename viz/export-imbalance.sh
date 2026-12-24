@@ -16,10 +16,9 @@ cd "$(dirname "$0")/.."
 
 START_YEAR="${IMBALANCE_START_YEAR:-2022}"
 END_YEAR="$(date -u +%Y)"
-# Hämtningens slut för innevarande år: midnatt UTC i dag. eSett returnerar även
-# perioder från själva slutdygnet (2026-12-24 kom fyra kvartar med), så de
-# filtreras bort nedan. Annars blir sista dagen fel och dagens första timme
-# hamnar i årsstatistiken.
+# Hämtningens slut för innevarande år: midnatt UTC i dag. eSett:s end är
+# exklusivt, och filtret nedan är bara ett skydd så att aggregatet aldrig tar
+# med ett halvt slutdygn.
 SLUT="$(date -u +%Y-%m-%d)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -54,6 +53,11 @@ if ! ls "$TMP"/*.json >/dev/null 2>&1; then
 fi
 
 duckdb <<SQL
+-- read_json_auto läser timestampUTC ("2025-01-01T00:00:00Z") som TIMESTAMPTZ,
+-- och CAST till TIMESTAMP räknar om till sessionens tidszon. Utan den här
+-- raden blev ts en timme för sent på en maskin i svensk tid (2022 fick 8 759
+-- timmar och 2026 en kvart av slutdygnet), medan CI i UTC räknade rätt.
+SET TimeZone = 'UTC';
 CREATE OR REPLACE TABLE imb AS
 SELECT mba AS zone,
        CAST(timestampUTC AS TIMESTAMP) AS ts,
