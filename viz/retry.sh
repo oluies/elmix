@@ -56,6 +56,11 @@ grindad() {
   [ "${#filer[@]}" -gt 0 ] || { echo "grindad: minst en fil krävs" >&2; return 2; }
   local logg start rc=0 nya=1 f
   logg="$(mktemp)"; start="$(mktemp)"
+  # Startmarkeringen backdateras en sekund: find -newer kräver strikt senare
+  # ändringstid, och Linux filtider har grövre upplösning än så - en fil som
+  # skrivs direkt efter markeringen fick annars samma tid och räknades som
+  # gammal (CI, #151). Ingen tidigare körning skriver filerna så nära inpå.
+  perl -e 'my $t = time - 1; utime $t, $t, $ARGV[0]' "$start"
   # Utdata samlas och skrivs sedan ut: en pipe genom tee skulle kräva
   # PIPESTATUS, som inte överlever ett || i bash.
   "$@" > "$logg" 2>&1 || rc=$?
