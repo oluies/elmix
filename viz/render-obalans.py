@@ -9,15 +9,31 @@ DATA = os.path.join(HERE, "data", "imbalance-data.js")
 PAGE = os.path.join(HERE, "modell", "obalans.html")
 LIM, BIN, ZONE = 150.0, 2.0, "SE3"
 ZC = {"SE1": "var(--ind)", "SE2": "var(--flex)", "SE3": "var(--pol)", "SE4": "var(--eco)"}
+# Avräkningsperiod per år. År efter det senaste här antas vara kvart.
 RES = {2022: ("timme", "hourly"),
-       2023: ("timme, sedan kvart från 22 maj", "hourly, then quarter-hourly from 22 May"),
-       2024: ("kvart", "quarter-hourly"), 2025: ("kvart", "quarter-hourly"),
-       2026: ("kvart, till och med augusti", "quarter-hourly, through August")}
+       2023: ("timme, sedan kvart från 22 maj", "hourly, then quarter-hourly from 22 May")}
+MAN = (["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september",
+        "oktober", "november", "december"],
+       ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+        "October", "November", "December"])
 
 raw = open(DATA, encoding="utf-8").read()
 agg = json.loads(raw[raw.index("=") + 1: raw.rstrip().rfind(";")])
 by = {(r["zone"], r["y"]): r for r in agg}
 years = sorted({r["y"] for r in agg})
+
+
+def res(y):
+    """Upplösningen, och för ett ofullständigt år hur långt datan räcker. Datumet kommer ur
+    datan (sista perioden i UTC), så etiketten följer med varje datarefresh i stället för att
+    som förr stå kvar på \"till och med augusti\" i december."""
+    sv, en = RES.get(y, ("kvart", "quarter-hourly"))
+    sista = by[(ZONE, y)].get("sista")
+    if sista and not sista.endswith("-12-31"):
+        d, m = int(sista[8:]), int(sista[5:7]) - 1
+        sv, en = f"{sv}, till och med {d} {MAN[0][m]}", f"{en}, through {d} {MAN[1][m]}"
+    return sv, en
+
 
 def density(r):
     """Andel av ALLA perioder per EUR. Exakta nollor och svansar utanför +/-150
@@ -62,7 +78,7 @@ for i, y in enumerate(years):
              f'fill="{ZC[ZONE]}" fill-opacity="0.15"/>')
     s.append(f'<polyline points="{path}" fill="none" stroke="{ZC[ZONE]}" stroke-width="2"/>')
     s.append(f'<text x="{X0-16}" y="{base-24:.0f}" class="ryear" text-anchor="end">{y}</text>')
-    s.append(bi(f"{X0-16}", f"{base-8:.0f}", "rsub", "end", RES[y][0], RES[y][1]))
+    s.append(bi(f"{X0-16}", f"{base-8:.0f}", "rsub", "end", *res(y)))
     s.append(bi(f"{X1}", f"{base-40:.0f}", "rstat", "end",
                 f'{r["pct_near"]:.0f}% inom ±10 EUR/MWh',
                 f'{r["pct_near"]:.0f}% within ±10 EUR/MWh',
