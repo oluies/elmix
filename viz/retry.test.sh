@@ -50,6 +50,28 @@ echo "$out" | grep -q "Klart. Marts" && echo "$out" | grep -q "VARNING: felkod 1
 
 [ "$(grindad "x" -- true >/dev/null 2>&1; echo $?)" = 2 ] && pass "utan filer -> användningsfel" || fail "utan filer -> användningsfel" ""
 
+# Utdata ska synas medan kommandot kör, inte först när det är klart.
+rm -f ut.parquet lopande.txt
+grindad "Klart. Marts i data/marts/." ut.parquet -- \
+  sh -c 'echo först; sleep 2; echo "Klart. Marts i data/marts/."; echo ny > ut.parquet; exit 1' \
+  > lopande.txt 2>&1 &
+pid=$!
+sleep 1
+grep -q först lopande.txt && ! grep -q Klart lopande.txt &&
+  pass "utdata syns medan kommandot kör" || fail "utdata syns medan kommandot kör" "$(cat lopande.txt)"
+wait "$pid"
+[ "$?" = 0 ] && pass "löpande körning godkänns efter Klart" || fail "löpande körning godkänns efter Klart" ""
+
+# En anropare med set -euo pipefail ska få grindads svar, inte avbrytas av
+# den misslyckade pipelinen inuti funktionen.
+rm -f ut.parquet
+out="$(bash -c '. "$1"; steg() { echo ny > ut.parquet; echo "Klart. Marts i data/marts/."; return 1; }
+  set -euo pipefail; grindad "Klart. Marts i data/marts/." ut.parquet -- steg >/dev/null 2>&1; echo kom-hit' _ "$VIZ/retry.sh")"
+[ "$out" = kom-hit ] && pass "set -euo pipefail: godkänt dödsfall avbryter inte anroparen" ||
+  fail "set -euo pipefail: godkänt dödsfall avbryter inte anroparen" "fick '$out'"
+out="$(bash -c '. "$1"; set -euo pipefail; grindad "x" ut.parquet -- false >/dev/null 2>&1 || echo "rc=$?"' _ "$VIZ/retry.sh")"
+[ "$out" = rc=1 ] && pass "set -euo pipefail: riktigt fel ger rc 1" || fail "set -euo pipefail: riktigt fel ger rc 1" "fick '$out'"
+
 # Genom retry: ett godkänt dödsfall ska inte ge något omförsök.
 rm -f ut.parquet
 out="$(RETRY_PAUS=0 retry grindad "Klart. Marts i data/marts/." ut.parquet -- steg 1 1 1 2>&1)"
