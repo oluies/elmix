@@ -40,15 +40,15 @@
   function render () {
     $('title').textContent = t('Minskad elförbrukning: Sverige och Tyskland', 'Falling electricity demand: Sweden and Germany')
     $('lead').textContent = t(
-      'Elförbrukningen i SE4 och Tyskland har fallit omkring 10 % sedan 2021, men av olika skäl. I SE4 är det främst industrin; i Tyskland ligger förbrukningen från nätet lägst under sommarhalvåret, vilket pekar på solceller på tak.',
-      'Electricity demand in SE4 and Germany has fallen about 10 % since 2021, for different reasons. In SE4 it is mainly industry; in Germany grid load is lowest in the summer half-year, which points to rooftop solar.')
+      'Elförbrukningen 2025 var omkring 10 % lägre än 2021 i SE4 och knappt 8 % lägre i Tyskland, men av olika skäl. Under 2026 har gapet krympt till 7–8 % i SE4 (januari–oktober) och omkring 7 % i Tyskland (januari–november). I SE4 är det främst industrin; i Tyskland ligger förbrukningen från nätet lägst under sommarhalvåret, vilket pekar på solceller på tak.',
+      'Electricity demand in 2025 was about 10 % below 2021 in SE4 and just under 8 % below in Germany, for different reasons. In 2026 the gap has narrowed to 7–8 % in SE4 (January–October) and about 7 % in Germany (January–November). In SE4 it is mainly industry; in Germany grid load is lowest in the summer half-year, which points to rooftop solar.')
 
     // ---------------------------------------------------------- Sverige
     const zn = z => z === 'SE' ? t('Hela Sverige', 'All of Sweden') : z
     $('se-title').textContent = t('Sverige: elanvändning per sektor jämfört med 2021', 'Sweden: electricity use by sector compared with 2021')
     $('se-lead').textContent = t(
-      'Förändring mot samma månad 2021, i procent. Industrin har legat stadigt lägre, medan bostäder och service minskade kraftigt vintern 2022/23 och sedan återhämtat sig.',
-      'Change against the same month in 2021, in percent. Industry has stayed lower, while homes and services fell sharply in winter 2022/23 and have since recovered.')
+      'Förändring mot samma månad 2021, i procent. Industrin har legat stadigt lägre, medan bostäder och service minskade kraftigt vintern 2022/23 och sedan återhämtat sig. Januari–oktober 2026 låg bostäder och service i hela Sverige 3 % över samma månader 2021, medan industrin låg 13 % under (17 % i SE4).',
+      'Change against the same month in 2021, in percent. Industry has stayed lower, while homes and services fell sharply in winter 2022/23 and have since recovered. In January–October 2026, homes and services in Sweden as a whole were 3 % above the same months of 2021, while industry was 13 % below (17 % in SE4).')
     $('se-zone-legend').textContent = t('Elområde', 'Bidding zone')
     const fs = $('se-zone')
     fs.querySelectorAll('button').forEach(b => b.remove())
@@ -111,8 +111,8 @@
     const bas = mm => { const v = ['2019', '2021'].map(y => de[`${y}-${mm}`]).filter(x => x); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null }
     $('de-title').textContent = t('Tyskland: förbrukning från elnätet per månad', 'Germany: grid load by month')
     $('de-lead').textContent = t(
-      'Förändring mot snittet av samma månad 2019 och 2021 (2020 utesluten på grund av pandemin). Sommarhalvåret ligger 7–12 % lägre sedan 2023, vintern är nästan tillbaka – mönstret för solceller vars egenanvändning inte syns i nätlasten.',
-      'Change against the average of the same month in 2019 and 2021 (2020 excluded because of the pandemic). The summer half-year has been 7–12 % lower since 2023 while winter has nearly recovered – the pattern of rooftop solar, whose self-consumption does not appear in grid load.')
+      'Förändring mot snittet av samma månad 2019 och 2021 (2020 utesluten på grund av pandemin). Sommarhalvåret ligger 6–12 % lägre sedan 2023, vintern är nästan tillbaka – mönstret för solceller vars egenanvändning inte syns i nätlasten.',
+      'Change against the average of the same month in 2019 and 2021 (2020 excluded because of the pandemic). The summer half-year has been 6–12 % lower since 2023 while winter has nearly recovered – the pattern of rooftop solar, whose self-consumption does not appear in grid load.')
     if (window.echarts && dm.length) {
       deChart = deChart || echarts.init($('de-chart'))
       const data = dm.filter(m => m >= '2022-01').map(m => {
@@ -130,8 +130,13 @@
       $('de-chart').setAttribute('aria-label', t('Tysk nätlast per månad mot 2019/2021', 'German grid load by month against 2019/2021'))
     }
     const deAr = [...new Set(dm.map(m => +m.slice(0, 4)))].filter(y => dm.filter(m => m.startsWith(y + '-')).length === 12)
-    $('de-table').innerHTML = tabell(['', ...deAr],
-      [[t('Nätlast, TWh', 'Grid load, TWh'), ...deAr.map(y => nf(sum(de, y), 1))]])
+    // Som i SE-tabellen: innevarande år t.o.m. senaste hela månad mot samma månader 2021.
+    const deSista = dm[dm.length - 1] || '', deY = deSista.slice(0, 4), deM = +deSista.slice(5, 7)
+    const deDelar = deM && deM < 12 ? [sum(de, 2021, deM), sum(de, deY, deM)] : null
+    $('de-table').innerHTML = tabell(
+      ['', ...deAr, ...(deDelar ? [`${deY} ${t('mot', 'vs')} 2021, ${MAN[lang][0]}–${MAN[lang][deM - 1]}`] : [])],
+      [[t('Nätlast, TWh', 'Grid load, TWh'), ...deAr.map(y => nf(sum(de, y), 1)),
+        ...(deDelar ? [pct((deDelar[1] / deDelar[0] - 1) * 100)] : [])]])
     $('de-foot').innerHTML = t(
       'Orange staplar = april–september, blå = oktober–mars. Källa: <a href="https://energy-charts.info">Energy-Charts</a> (SMARD/Bundesnetzagentur, CC BY 4.0), nätlast i Tyskland. Pågående månad visas inte.',
       'Orange bars = April–September, blue = October–March. Source: <a href="https://energy-charts.info">Energy-Charts</a> (SMARD/Bundesnetzagentur, CC BY 4.0), German grid load. The current month is not shown.')
@@ -155,7 +160,7 @@
       ['SE4', t('Efterfrågerespons på pris (70 % rörliga avtal)', 'Demand response to price (70 % variable contracts)'),
         t('−11 till −12 % per månad vintern 2022/23, temperaturkorrigerat; −3 % dec 2023', '−11 to −12 % per month in winter 2022/23, temperature-corrected; −3 % Dec 2023'), '<a href="https://www.energimyndigheten.se/4913de/contentassets/764399b927754f06b462ddd94f969103/sveriges-elanvandning-uppfoljning-av--elanvandning-november-och-december-2022.pdf">Energimyndigheten</a>'],
       ['SE4', t('Industrins nedgång', 'Industrial decline'),
-        t('−10 till −26 % per månad mot 2021 (se diagrammet); ingen enskild nedläggning hittad', '−10 to −26 % per month vs 2021 (see chart); no single closure identified'), 'SCB ElEO'],
+        t('−6 till −26 % per månad mot 2021 (se diagrammet); ingen enskild nedläggning hittad', '−6 to −26 % per month vs 2021 (see chart); no single closure identified'), 'SCB ElEO'],
       ['SE4', t('Växthus (Nordic Greens, Trelleborg) stängde vinterodlingen 2022/23', 'Greenhouse (Nordic Greens, Trelleborg) paused winter growing 2022/23'),
         t('Ingen volym angiven', 'No volume stated'), '<a href="https://www.greenhousegrower.com/?p=160781">Greenhouse Grower</a>']
     ]
