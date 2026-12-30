@@ -45,6 +45,11 @@
     .note ul { padding-left: 18px; margin: 6px 0; }
     .note li { margin-bottom: 5px; }
     .note a { color: #36c; }
+    .note .tablewrap { overflow-x: auto; margin: 10px 0; }
+    .note table { border-collapse: collapse; min-width: 560px; }
+    .note th, .note td { padding: 5px 10px; border-bottom: 1px solid #d5e6db; text-align: right; }
+    .note tr > :first-child { text-align: left; }
+    .note tbody th { font-weight: 400; }
     /* Statisk text i rutorna: sv/en-syskon växlas av språkväljaren via
        html[data-lang] (samma mönster som round.html/consumption.html). */
     html[data-lang="en"] [lang="sv"] { display: none; }
@@ -370,6 +375,70 @@
         <a href="https://www.regeringen.se/regeringens-politik/karnkraftsfinansiering/sa-fungerar-stodmodellen-for-finansiering-av-ny-karnkraft/">Regeringen – stödmodellen</a>,
         <a href="https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/lag-2025587-om-statligt-stod-for-investeringar_sfs-2025-587/">Lag (2025:587)</a>
         (both in Swedish).</p>
+    </aside>
+
+    <!-- Räkneexemplet är statiskt. Kostnad efter n reaktorer = 8000*(1-takt)^log2(n/4) €/kW.
+         LCOE = kapital (5 års byggtid, jämn utbetalning mitt i året, annuitet på 60 år)
+         delat på 7,884 MWh/kW och år (90 %), plus 20 €/MWh för drift och bränsle. -->
+    <aside class="note" id="smr">
+      <h2><span lang="sv">Räkneexempel: en gemensam europeisk SMR-plattform</span><span lang="en">Worked example: a shared European SMR platform</span></h2>
+      <p lang="sv">Vad händer med kostnaden om Europa enas om en SMR-design och bygger den i samma
+        fabrik? En fabrik lär sig snabbare än en byggplats, och en gemensam orderbok gör att antalet
+        reaktorer fördubblas fortare. Tabellen utgår från ett antagande: 8 000 €/kW efter de fyra
+        första reaktorerna på 470 MW.</p>
+      <p lang="en">What happens to the cost if Europe settles on one SMR design and builds it in the
+        same factory? A factory learns faster than a building site, and a shared order book makes the
+        number of reactors double sooner. The table starts from an assumption: 8,000 €/kW after the
+        first four reactors of 470 MW.</p>
+      <div class="tablewrap" lang="sv"><table>
+        <thead><tr><th scope="col">Lärandetakt per fördubbling</th><th scope="col">30 reaktorer (14 GW), €/kW</th><th scope="col">€/MWh vid 4 / 6 %</th><th scope="col">100 reaktorer (47 GW), €/kW</th><th scope="col">€/MWh vid 4 / 6 %</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">5 %: låg takt, högst en reaktor per år</th><td>6 900</td><td>63 / 83</td><td>6 300</td><td>59 / 77</td></tr>
+          <tr><th scope="row">8 %: studiens huvudfall, minst tio per år</th><td>6 300</td><td>59 / 77</td><td>5 400</td><td>54 / 69</td></tr>
+          <tr><th scope="row">10 %: mer flyttat till fabriken</th><td>5 900</td><td>56 / 74</td><td>4 900</td><td>50 / 65</td></tr>
+          <tr><th scope="row">15 %: optimistisk gräns i litteraturen</th><td>5 000</td><td>51 / 65</td><td>3 800</td><td>43 / 54</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tablewrap" lang="en"><table>
+        <thead><tr><th scope="col">Learning rate per doubling</th><th scope="col">30 reactors (14 GW), €/kW</th><th scope="col">€/MWh at 4 / 6%</th><th scope="col">100 reactors (47 GW), €/kW</th><th scope="col">€/MWh at 4 / 6%</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">5%: slow, at most one reactor a year</th><td>6,900</td><td>63 / 83</td><td>6,300</td><td>59 / 77</td></tr>
+          <tr><th scope="row">8%: the study's main case, at least ten a year</th><td>6,300</td><td>59 / 77</td><td>5,400</td><td>54 / 69</td></tr>
+          <tr><th scope="row">10%: more work moved to the factory</th><td>5,900</td><td>56 / 74</td><td>4,900</td><td>50 / 65</td></tr>
+          <tr><th scope="row">15%: optimistic end of the literature</th><td>5,000</td><td>51 / 65</td><td>3,800</td><td>43 / 54</td></tr>
+        </tbody>
+      </table></div>
+      <p lang="sv"><strong>Fabriken lär sig 15 %, men hela reaktorn bara 8 %.</strong> I den brittiska
+        studiens huvudfall ligger 45 % av kostnaden i fabriken. Resten är arbete på plats, som lär sig
+        3 %, och material, som inte blir billigare alls. Lärandetakten avgörs därför mest av hur stor
+        del av kostnaden som går att flytta in i fabriken. Stora reaktorer hamnar på 3–5 %.</p>
+      <p lang="en"><strong>The factory learns at 15%, but the whole reactor only at 8%.</strong> In the
+        UK study's main case, 45% of the cost sits in the factory. The rest is site labour, which
+        learns at 3%, and materials, which do not get cheaper at all. The learning rate therefore
+        depends mostly on how much of the cost can be moved into the factory. Large reactors end up
+        at 3–5%.</p>
+      <p lang="sv">Som jämförelse räknar Svenska kraftnät med 40–49 €/MWh för ny svensk landvind vid 6 %
+        real avkastning. Med samma räkning som i tabellen ger kinesiska och koreanska byggkostnader,
+        2 200–2 700 €/kW, omkring 34–37 €/MWh vid 4 % ränta och 40–45 vid 6 %. Dit når ingen rad i
+        tabellen. De låga kostnaderna gäller dessutom stora reaktorer, inte SMR.</p>
+      <p lang="en">For comparison, Svenska kraftnät assumes 40–49 €/MWh for new Swedish onshore wind at
+        a 6% real return. With the same calculation as in the table, Chinese and Korean construction
+        costs of 2,200–2,700 €/kW give about 34–37 €/MWh at a 4% rate and 40–45 at 6%. No row in the
+        table gets there. Those low costs also apply to large reactors, not SMRs.</p>
+      <p class="refnote" lang="sv">Egen beräkning, ingen prognos: 5 års byggtid, 60 års livslängd, 90 %
+        utnyttjning, 20 €/MWh för drift och bränsle, real ränta. Antagandena skiljer sig från källorna
+        bakom staplarna i grafen, så siffrorna ska inte jämföras direkt med dem. Ingen har ännu
+        serietillverkat SMR, så alla lärandetakter är modellerade. Källor:
+        <a href="https://assets.publishing.service.gov.uk/media/5a8244b8ed915d74e6236aef/TEA_Projects_5-7_-_SMR_Cost_Reduction_Study.pdf">SMR Cost Reduction Study (2016)</a> för 5, 8 och 10 %,
+        <a href="https://conferences.iaea.org/event/374/papers/31012/files/12710-IAEA_Paper-57_SMR_final_V3.pdf">Nøland m.fl., NTNU (IAEA-konferens)</a> för 15 %,
+        <a href="https://www.svk.se/49e8f3/siteassets/om-oss/rapporter/langsiktig-marknadsanalys/langsiktig-marknadsanalys-2026.pdf">Svenska kraftnät, LMA 2026</a>.</p>
+      <p class="refnote" lang="en">Own calculation, not a forecast: 5-year construction, 60-year life, 90%
+        capacity factor, 20 €/MWh for operation and fuel, real interest rate. The assumptions differ
+        from the sources behind the bars in the chart, so the figures should not be compared with them
+        directly. Nobody has yet built SMRs in series, so all learning rates are modelled. Sources:
+        <a href="https://assets.publishing.service.gov.uk/media/5a8244b8ed915d74e6236aef/TEA_Projects_5-7_-_SMR_Cost_Reduction_Study.pdf">SMR Cost Reduction Study (2016)</a> for 5, 8 and 10%,
+        <a href="https://conferences.iaea.org/event/374/papers/31012/files/12710-IAEA_Paper-57_SMR_final_V3.pdf">Nøland et al., NTNU (IAEA conference)</a> for 15%,
+        <a href="https://www.svk.se/49e8f3/siteassets/om-oss/rapporter/langsiktig-marknadsanalys/langsiktig-marknadsanalys-2026.pdf">Svenska kraftnät, LMA 2026</a> (in Swedish).</p>
     </aside>
 
     <aside class="note">
